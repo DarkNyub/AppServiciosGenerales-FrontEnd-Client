@@ -1,28 +1,90 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/auth_repository.dart';
+import 'auth_state.dart';
 
-// 1. El estado sigue siendo el mismo
-class AuthState {
-  final bool isLoading;
-  final String? error;
+// Importante: Elimina la clase AuthState de este archivo ya que ahora está importada de auth_state.dart
 
-  AuthState({this.isLoading = false, this.error});
-}
-
-// 2. Usamos el nuevo Notifier de Riverpod 2.x
 class AuthNotifier extends Notifier<AuthState> {
   @override
   AuthState build() {
-    return AuthState(); // Estado inicial
+    // Al instanciarse este provider (cuando la app abre), disparamos la verificación.
+    // Usamos Future.microtask para no bloquear la construcción inicial del estado.
+    Future.microtask(() => checkAuthStatus());
+
+    // Estado inicial: verificando (útil para mostrar un Splash Screen de carga)
+    return AuthState(status: AuthStatus.checking);
   }
 
+  /// Revisa si hay sesión activa y actualiza el estado global.
+  Future<void> checkAuthStatus() async {
+    final repository = ref.read(authRepositoryProvider);
+    final isTokenValid = await repository.checkAndRefreshToken();
+
+    if (isTokenValid) {
+      state = state.copyWith(status: AuthStatus.authenticated);
+    } else {
+      state = state.copyWith(status: AuthStatus.unauthenticated);
+    }
+  }
+
+  /// Método de login manual (desde la pantalla de Login)
   Future<bool> login(String email, String password) async {
-    state = AuthState(isLoading: true);
+    state = state.copyWith(isLoading: true, clearError: true);
+
     try {
-      // Accedemos al repositorio leyendo el provider directamente
       final repository = ref.read(authRepositoryProvider);
       final success = await repository.login(email, password);
+
+      if (success) {
+        state = state.copyWith(
+          isLoading: false,
+          status: AuthStatus.authenticated,
+        );
+        return true;
+      } else {
+        state = state.copyWith(
+          isLoading: false,
+          error: 'Credenciales inválidas',
+        );
+        return false;
+      }
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString().replaceAll('Exception: ', ''),
+      );
+      return false;
+    }
+  }
+
+  /// Método para cerrar sesión manualmente (desde el menú o drawer)
+  Future<void> logout() async {
+    final repository = ref.read(authRepositoryProvider);
+    await repository.logout();
+
+    // Reiniciamos el estado mandando al usuario al login
+    state = state.copyWith(
+      status: AuthStatus.unauthenticated,
+      clearError: true,
+    );
+  }
+
+  Future<bool> registrarCliente({
+    required String nombreCompleto,
+    required String email,
+    required String password,
+    required String telefono,
+  }) async {
+    state = AuthState(isLoading: true);
+    try {
+      final repository = ref.read(authRepositoryProvider);
+      final success = await repository.registrarCliente(
+        nombreCompleto: nombreCompleto,
+        email: email,
+        password: password,
+        telefono: telefono,
+      );
 
       state = AuthState(isLoading: false);
       return success;
@@ -36,7 +98,6 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 }
 
-// 3. Usamos NotifierProvider en lugar de StateNotifierProvider
 final authProvider = NotifierProvider<AuthNotifier, AuthState>(() {
   return AuthNotifier();
 });
