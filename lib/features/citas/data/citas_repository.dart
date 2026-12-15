@@ -1,73 +1,50 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/dio_provider.dart';
 
-/// Estructura flexible para auditoría de precios, abonos y recargos.
-/// Se serializa como texto JSON para enviarse en el campo 'precioServicio'.
-class DesglosePrecio {
-  final int precioBase;
-  final int recargoTransporte;
-  final List<Map<String, dynamic>> recargosAdicionales;
-
-  DesglosePrecio({
-    required this.precioBase,
-    required this.recargoTransporte,
-    this.recargosAdicionales = const [],
-  });
-
-  /// Calcula la sumatoria total (base + transporte + cualquier recargo futuro)
-  int get total {
-    final sumaExtras = recargosAdicionales.fold<int>(
-      0,
-      (acumulado, item) => acumulado + ((item['valor'] as num?)?.toInt() ?? 0),
-    );
-    return precioBase + recargoTransporte + sumaExtras;
-  }
-
-  /// Convierte el desglose a un Map estándar
-  Map<String, dynamic> toJson() => {
-    'precioServicio': precioBase,
-    'recargoTransporte': recargoTransporte,
-    'recargosAdicionales': recargosAdicionales,
-    'total': total,
-  };
-
-  /// Serializa el objeto a cadena JSON lista para guardar en BD (TXT/JSON)
-  String toJsonString() => jsonEncode(toJson());
-}
-
-/// Modelo de respuesta que devuelve el endpoint POST /api/Citas/solicitar
+/// Modelo de respuesta oficial devuelto por POST /api/Citas/solicitar.
+///
+/// Contexto: App Cliente - Confirmación de solicitud de Cita.
+/// Reglas UI/Negocio: El totalPagar y desgloseJson provienen exclusivamente del Backend (.NET 10).
 class RespuestaCita {
   final String mensaje;
   final int? citaId;
   final int? totalPagar;
+  final String? desgloseJson;
 
-  RespuestaCita({required this.mensaje, this.citaId, this.totalPagar});
+  RespuestaCita({
+    required this.mensaje,
+    this.citaId,
+    this.totalPagar,
+    this.desgloseJson,
+  });
 
   factory RespuestaCita.fromJson(Map<String, dynamic> json) {
     return RespuestaCita(
       mensaje: json['mensaje'] ?? json['Mensaje'] ?? 'Cita creada con éxito',
       citaId: json['citaId'] ?? json['CitaId'],
       totalPagar: json['totalPagar'] ?? json['TotalPagar'],
+      desgloseJson: json['desgloseJson'] ?? json['DesgloseJson'],
     );
   }
 }
 
-/// Provider del repositorio de Citas
+/// Provider del repositorio de Citas para App Cliente.
 final citasRepositoryProvider = Provider<CitasRepository>((ref) {
   return CitasRepository(ref.read(dioProvider));
 });
 
-/// Repositorio encargado de la comunicación HTTP para el módulo de Citas
+/// Repositorio encargado de enviar solicitudes de Cita al Backend Central.
+///
+/// Contexto: App Cliente - Creación de Citas.
+/// Reglas UI/Negocio: Nunca envía montos ni recargos; el servidor calcula PrecioServicio y PrecioTotal.
 class CitasRepository {
   final Dio _dio;
 
   CitasRepository(this._dio);
 
-  /// Envía la solicitud de cita con coordenadas GPS, JSON de auditoría y medio de pago
+  /// Envía la solicitud de cita con dirección, coordenadas GPS y medio de pago elegido.
   Future<RespuestaCita> solicitarCita({
     required int actividadId,
     required DateTime fechaProgramada,
@@ -76,7 +53,6 @@ class CitasRepository {
     required double longitudServicio,
     required double latitudSolicitud,
     required double longitudSolicitud,
-    required DesglosePrecio desglosePrecio,
     int? medioPagoId,
   }) async {
     try {
@@ -90,7 +66,6 @@ class CitasRepository {
           'longitudServicio': longitudServicio,
           'latitudSolicitud': latitudSolicitud,
           'longitudSolicitud': longitudSolicitud,
-          'precioServicio': desglosePrecio.toJsonString(),
           'medioPagoId': medioPagoId,
         },
       );
@@ -98,7 +73,9 @@ class CitasRepository {
       return RespuestaCita.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ?? 'No se pudo procesar la solicitud')
+          ? (e.response?.data['mensaje'] ??
+                e.response?.data['Mensaje'] ??
+                'No se pudo procesar la solicitud')
           : 'Error de conexión al solicitar el servicio';
       throw Exception(mensajeError);
     }

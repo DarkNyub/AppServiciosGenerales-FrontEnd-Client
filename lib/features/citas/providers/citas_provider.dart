@@ -156,12 +156,13 @@ class CitasNotifier extends Notifier<CitasState> {
     }
   }
 
-  /// Envía la cita al backend con la dirección ensamblada, GPS y JSON de auditoría de precio
+  /// Envía la cita al backend delegando 100 % del cálculo financiero al servidor.
+  ///
+  /// Contexto: App Cliente - Confirmación de solicitud de Cita.
+  /// Reglas UI/Negocio: Exige dirección, GPS y método de pago; no calcula ni envía montos.
   Future<bool> solicitarCita({
     required int actividadId,
     required DateTime fechaProgramada,
-    required int precioBase,
-    int recargoTransporte = 15000,
   }) async {
     if (!state.tieneDireccion) {
       state = state.copyWith(
@@ -173,7 +174,6 @@ class CitasNotifier extends Notifier<CitasState> {
       state = state.copyWith(error: 'Selecciona un método de pago disponible.');
       return false;
     }
-
     if (state.latitud == null || state.longitud == null) {
       state = state.copyWith(
         error: 'Captura tu ubicación GPS en "Detalles de la dirección".',
@@ -184,11 +184,6 @@ class CitasNotifier extends Notifier<CitasState> {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      final desglose = DesglosePrecio(
-        precioBase: precioBase,
-        recargoTransporte: recargoTransporte,
-      );
-
       final repository = ref.read(citasRepositoryProvider);
       final respuesta = await repository.solicitarCita(
         actividadId: actividadId,
@@ -198,7 +193,6 @@ class CitasNotifier extends Notifier<CitasState> {
         longitudServicio: state.longitud!,
         latitudSolicitud: state.latitud!,
         longitudSolicitud: state.longitud!,
-        desglosePrecio: desglose,
         medioPagoId: state.medioPagoSeleccionado!.id,
       );
 

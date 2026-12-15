@@ -20,8 +20,6 @@ class SolicitarCitaScreen extends ConsumerStatefulWidget {
 }
 
 class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
-  static const int _recargoTransporte = 15000;
-
   // Regla de negocio: mínimo 1 hora después de la hora local actual
   DateTime _fechaProgramada = DateTime.now().add(
     const Duration(hours: 1, minutes: 5),
@@ -94,8 +92,6 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
   @override
   Widget build(BuildContext context) {
     final citasState = ref.watch(citasProvider);
-    final totalEstimado =
-        widget.actividad.precioBase.toInt() + _recargoTransporte;
     const colorPrimario = Colors.deepOrange;
     final mediosPagoAsync = ref.watch(mediosPagoProvider);
 
@@ -387,21 +383,16 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               ),
               const SizedBox(height: 24),
 
-              // 6. DESGLOSE DE TARIFAS CON PUNTOS DE MILES
+              // 6. REFERENCIA DE TARIFA (El cálculo oficial ocurre en el Backend .NET 10)
               _buildFilaPrecio(
-                'Tarifa del servicio',
+                'Tarifa base de referencia',
                 CurrencyFormatter.format(widget.actividad.precioBase),
-              ),
-              const SizedBox(height: 10),
-              _buildFilaPrecio(
-                'Recargo de transporte',
-                CurrencyFormatter.format(_recargoTransporte),
-              ),
-              const Divider(height: 28),
-              _buildFilaPrecio(
-                'Total',
-                CurrencyFormatter.format(totalEstimado),
                 isTotal: true,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'El valor total definitivo (incluyendo movilidad y recargos aplicables) se calcula automáticamente en el servidor al confirmar.',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
               ),
               const SizedBox(height: 24),
             ],
@@ -446,8 +437,6 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                         .solicitarCita(
                           actividadId: widget.actividad.id,
                           fechaProgramada: _fechaProgramada,
-                          precioBase: widget.actividad.precioBase.toInt(),
-                          recargoTransporte: _recargoTransporte,
                         );
 
                     if (exito && context.mounted) {
@@ -465,7 +454,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                           metodoPago:
                               estadoActual.medioPagoSeleccionado?.nombre ??
                               'Pago digital',
-                          totalPagar: confirmada?.totalPagar ?? totalEstimado,
+                          totalPagar:
+                              confirmada?.totalPagar ??
+                              widget.actividad.precioBase.toInt(),
                         ),
                       );
                     }
