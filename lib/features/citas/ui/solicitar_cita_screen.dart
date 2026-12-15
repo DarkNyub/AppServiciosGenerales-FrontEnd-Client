@@ -450,7 +450,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                           citaId: confirmada?.citaId,
                           nombreServicio: widget.actividad.nombre,
                           fechaProgramada: _fechaProgramada,
-                          direccion: estadoActual.direccionCompleta, // DESPUÉS:
+                          direccion: estadoActual.direccionCompleta,
                           metodoPago:
                               estadoActual.medioPagoSeleccionado?.nombre ??
                               'Pago digital',
