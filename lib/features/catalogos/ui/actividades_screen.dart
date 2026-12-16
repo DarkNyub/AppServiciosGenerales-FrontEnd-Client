@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/storage/secure_storage_provider.dart';
-import '../data/catalogos_repository.dart';
 import '../../../core/widgets/custom_back_button.dart';
+import '../data/catalogos_repository.dart';
 
+/// Lista las actividades activas pertenecientes a una categoría seleccionada.
+///
+/// Contexto: App Cliente - Selección de servicio previo a cotización/solicitud.
+/// Reglas UI/Negocio: Muestra imagen del catálogo sin exponer cálculos locales de precio.
 class ActividadesScreen extends ConsumerWidget {
   final Categoria categoria;
   final List<Actividad> actividades;
@@ -15,6 +19,18 @@ class ActividadesScreen extends ConsumerWidget {
     required this.categoria,
     required this.actividades,
   });
+
+  Widget _fallbackImagen() {
+    return Container(
+      height: 60,
+      width: 60,
+      decoration: BoxDecoration(
+        color: Colors.orange.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: const Icon(Icons.handyman, color: Colors.orange),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -39,20 +55,20 @@ class ActividadesScreen extends ConsumerWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 16),
               itemBuilder: (context, index) {
                 final actividad = actividades[index];
+                final tieneImagen =
+                    actividad.imagenUrl != null &&
+                    actividad.imagenUrl!.trim().isNotEmpty;
 
                 return GestureDetector(
                   onTap: () async {
-                    // Verificamos si el cliente ya tiene sesión iniciada
                     final token = await ref
                         .read(tokenStorageProvider)
                         .getToken();
                     if (!context.mounted) return;
 
                     if (token == null || token.isEmpty) {
-                      // Invitado -> Lo llevamos al registro pasando la actividad elegida
                       context.push('/register', extra: actividad);
                     } else {
-                      // Usuario autenticado -> Pasa directo a solicitar la cita
                       context.push('/solicitar-cita', extra: actividad);
                     }
                   },
@@ -70,18 +86,19 @@ class ActividadesScreen extends ConsumerWidget {
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          height: 60,
-                          width: 60,
-                          decoration: BoxDecoration(
-                            color: Colors.orange.withValues(alpha: 0.1),
+                        if (tieneImagen)
+                          ClipRRect(
                             borderRadius: BorderRadius.circular(15),
-                          ),
-                          child: const Icon(
-                            Icons.handyman,
-                            color: Colors.orange,
-                          ),
-                        ),
+                            child: Image.network(
+                              actividad.imagenUrl!.trim(),
+                              height: 60,
+                              width: 60,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => _fallbackImagen(),
+                            ),
+                          )
+                        else
+                          _fallbackImagen(),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Text(

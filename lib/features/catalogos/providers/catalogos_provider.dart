@@ -2,30 +2,46 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/catalogos_repository.dart';
 
+/// Agrupa categorías, actividades y ciudades activas para la pantalla principal.
 class HomeData {
   final List<Categoria> categorias;
   final List<Actividad> actividades;
+  final List<Ciudad> ciudades;
 
-  HomeData({required this.categorias, required this.actividades});
+  HomeData({
+    required this.categorias,
+    required this.actividades,
+    required this.ciudades,
+  });
 }
 
+/// Carga en paralelo los catálogos activos de exploración para App Cliente.
+///
+/// Contexto: App Cliente - HomeScreen.
+/// Reglas UI/Negocio: Filtra explícitamente registros activos gobernados desde PostgreSQL.
 final homeDataProvider = FutureProvider.autoDispose<HomeData>((ref) async {
   final repository = ref.read(catalogosRepositoryProvider);
 
-  final categoriasCrudas = await repository.getCategorias();
-  final actividadesCrudas = await repository.getActividades();
-
-  // FILTRO: Solo pasamos a la UI lo que esté explícitamente activo
-  final categoriasActivas = categoriasCrudas.where((c) => c.activo).toList();
-  final actividadesActivas = actividadesCrudas.where((a) => a.activo).toList();
+  final (categoriasCrudas, actividadesCrudas, ciudades) = await (
+    repository.getCategorias(),
+    repository.getActividades(),
+    repository.getCiudades(),
+  ).wait;
 
   return HomeData(
-    categorias: categoriasActivas,
-    actividades: actividadesActivas,
+    categorias: categoriasCrudas.where((c) => c.activo).toList(),
+    actividades: actividadesCrudas.where((a) => a.activo).toList(),
+    ciudades: ciudades,
   );
 });
 
-/// Proveedor reactivo de medios de pago activos desde la base de datos
+/// Proveedor reactivo de ciudades con cobertura activa.
+final ciudadesProvider = FutureProvider.autoDispose<List<Ciudad>>((ref) async {
+  final repository = ref.read(catalogosRepositoryProvider);
+  return await repository.getCiudades();
+});
+
+/// Proveedor reactivo de medios de pago activos desde la base de datos.
 final mediosPagoProvider = FutureProvider.autoDispose<List<MedioPago>>((
   ref,
 ) async {

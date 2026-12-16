@@ -2,13 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../catalogos/data/catalogos_repository.dart';
-
 import '../data/citas_repository.dart';
 
-/// Estado inmutable del flujo de Solicitud de Cita y Dirección
+/// Estado inmutable del flujo de Cotización, Dirección y Solicitud de Cita.
 class CitasState {
   final bool isLoading;
   final bool isFetchingLocation;
+  final bool isCotizando;
   final double? latitud;
   final double? longitud;
 
@@ -16,9 +16,14 @@ class CitasState {
   final String direccionPrincipal;
   final String tipoEdificio;
   final String otrosDetalles;
-  final String etiquetaUbicacion; // 'Casa', 'Oficina', 'Otro'
+  final String etiquetaUbicacion;
   final String notasOperador;
+
+  // --- COBERTURA, PAGO Y COTIZACIÓN OFICIAL ---
+  final Ciudad? ciudadSeleccionada;
   final MedioPago? medioPagoSeleccionado;
+  final CotizacionCita? cotizacionActual;
+  final String? errorCotizacion;
 
   final String? error;
   final RespuestaCita? citaConfirmada;
@@ -26,6 +31,7 @@ class CitasState {
   CitasState({
     this.isLoading = false,
     this.isFetchingLocation = false,
+    this.isCotizando = false,
     this.latitud,
     this.longitud,
     this.direccionPrincipal = '',
@@ -33,15 +39,16 @@ class CitasState {
     this.otrosDetalles = '',
     this.etiquetaUbicacion = 'Casa',
     this.notasOperador = '',
+    this.ciudadSeleccionada,
     this.medioPagoSeleccionado,
+    this.cotizacionActual,
+    this.errorCotizacion,
     this.error,
     this.citaConfirmada,
   });
 
-  /// Indica si el usuario ya completó al menos la dirección principal
   bool get tieneDireccion => direccionPrincipal.trim().isNotEmpty;
 
-  /// Ensambla la dirección completa para enviarla al campo DireccionServicio del backend
   String get direccionCompleta {
     final partes = <String>[
       if (direccionPrincipal.trim().isNotEmpty) direccionPrincipal.trim(),
@@ -55,6 +62,7 @@ class CitasState {
   CitasState copyWith({
     bool? isLoading,
     bool? isFetchingLocation,
+    bool? isCotizando,
     double? latitud,
     double? longitud,
     String? direccionPrincipal,
@@ -62,14 +70,20 @@ class CitasState {
     String? otrosDetalles,
     String? etiquetaUbicacion,
     String? notasOperador,
+    Ciudad? ciudadSeleccionada,
     MedioPago? medioPagoSeleccionado,
+    CotizacionCita? cotizacionActual,
+    String? errorCotizacion,
     String? error,
     RespuestaCita? citaConfirmada,
     bool clearError = false,
+    bool clearErrorCotizacion = false,
+    bool clearCotizacion = false,
   }) {
     return CitasState(
       isLoading: isLoading ?? this.isLoading,
       isFetchingLocation: isFetchingLocation ?? this.isFetchingLocation,
+      isCotizando: isCotizando ?? this.isCotizando,
       latitud: latitud ?? this.latitud,
       longitud: longitud ?? this.longitud,
       direccionPrincipal: direccionPrincipal ?? this.direccionPrincipal,
@@ -77,20 +91,29 @@ class CitasState {
       otrosDetalles: otrosDetalles ?? this.otrosDetalles,
       etiquetaUbicacion: etiquetaUbicacion ?? this.etiquetaUbicacion,
       notasOperador: notasOperador ?? this.notasOperador,
+      ciudadSeleccionada: ciudadSeleccionada ?? this.ciudadSeleccionada,
       medioPagoSeleccionado:
           medioPagoSeleccionado ?? this.medioPagoSeleccionado,
+      cotizacionActual: clearCotizacion
+          ? null
+          : (cotizacionActual ?? this.cotizacionActual),
+      errorCotizacion: clearErrorCotizacion
+          ? null
+          : (errorCotizacion ?? this.errorCotizacion),
       error: clearError ? null : (error ?? this.error),
       citaConfirmada: citaConfirmada ?? this.citaConfirmada,
     );
   }
 }
 
-/// Notifier que gestiona el GPS, los detalles de dirección y el envío de citas
+/// Notifier que gestiona GPS, dirección, ciudad, cotización oficial y envío de citas.
+///
+/// Contexto: App Cliente - Flujo completo de solicitud de Cita.
+/// Reglas UI/Negocio: Obtiene desglose oficial desde POST /Citas/cotizar y nunca envía precios.
 class CitasNotifier extends Notifier<CitasState> {
   @override
   CitasState build() => CitasState();
 
-  /// Guarda los datos editados desde la pantalla de Detalles de la Dirección
   void guardarDireccion({
     required String direccionPrincipal,
     required String tipoEdificio,
@@ -108,33 +131,45 @@ class CitasNotifier extends Notifier<CitasState> {
     );
   }
 
-  /// Actualiza el método de pago seleccionado
-  void seleccionarMetodoPago(MedioPago medioPago) {
-    state = state.copyWith(medioPagoSeleccionado: medioPago, clearError: true);
+  void seleccionarCiudad(Ciudad ciudad) {
+    state = state.copyWith(ciudadSeleccionada: ciudad, clearError: true);
   }
 
-  /// Solicita permisos y captura la ubicación GPS actual del dispositivo
+  void seleccionarMetodoPago(MedioPago medio) {
+    state = state.copyWith(medioPagoSeleccionado: medio, clearError: true);
+  }
+
   Future<void> obtenerUbicacionActual() async {
     state = state.copyWith(isFetchingLocation: true, clearError: true);
 
     try {
-      final servicioHabilitado = await Geolocator.isLocationServiceEnabled();
-      if (!servicioHabilitado) {
-        throw Exception('Los servicios de ubicación (GPS) están desactivados.');
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        state = state.copyWith(
+          isFetchingLocation: false,
+          error: 'Activa el GPS de tu dispositivo para capturar tu ubicación.',
+        );
+        return;
       }
 
-      LocationPermission permiso = await Geolocator.checkPermission();
-      if (permiso == LocationPermission.denied) {
-        permiso = await Geolocator.requestPermission();
-        if (permiso == LocationPermission.denied) {
-          throw Exception('Permiso de ubicación denegado.');
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          state = state.copyWith(
+            isFetchingLocation: false,
+            error: 'Permiso de ubicación denegado.',
+          );
+          return;
         }
       }
 
-      if (permiso == LocationPermission.deniedForever) {
-        throw Exception(
-          'El permiso de ubicación fue bloqueado permanentemente.',
+      if (permission == LocationPermission.deniedForever) {
+        state = state.copyWith(
+          isFetchingLocation: false,
+          error: 'Permiso de ubicación bloqueado. Habilítalo desde los ajustes del dispositivo.',
         );
+        return;
       }
 
       final posicion = await Geolocator.getCurrentPosition(
@@ -151,15 +186,42 @@ class CitasNotifier extends Notifier<CitasState> {
     } catch (e) {
       state = state.copyWith(
         isFetchingLocation: false,
-        error: e.toString().replaceAll('Exception: ', ''),
+        error: 'Error al obtener GPS: $e',
+      );
+    }
+  }
+
+  /// Consulta la cotización oficial desde el Backend para mostrar el desglose real antes de confirmar.
+  Future<void> cotizarServicio({
+    required int actividadId,
+    required DateTime fechaProgramada,
+    int? ciudadId,
+  }) async {
+    state = state.copyWith(isCotizando: true, clearErrorCotizacion: true);
+
+    try {
+      final repository = ref.read(citasRepositoryProvider);
+      final cotizacion = await repository.cotizarCita(
+        actividadId: actividadId,
+        fechaProgramada: fechaProgramada,
+        ciudadId: ciudadId ?? state.ciudadSeleccionada?.id,
+      );
+
+      state = state.copyWith(
+        isCotizando: false,
+        cotizacionActual: cotizacion,
+        clearErrorCotizacion: true,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isCotizando: false,
+        clearCotizacion: true,
+        errorCotizacion: e.toString().replaceAll('Exception: ', ''),
       );
     }
   }
 
   /// Envía la cita al backend delegando 100 % del cálculo financiero al servidor.
-  ///
-  /// Contexto: App Cliente - Confirmación de solicitud de Cita.
-  /// Reglas UI/Negocio: Exige dirección, GPS y método de pago; no calcula ni envía montos.
   Future<bool> solicitarCita({
     required int actividadId,
     required DateTime fechaProgramada,
@@ -194,6 +256,7 @@ class CitasNotifier extends Notifier<CitasState> {
         latitudSolicitud: state.latitud!,
         longitudSolicitud: state.longitud!,
         medioPagoId: state.medioPagoSeleccionado!.id,
+        ciudadId: state.ciudadSeleccionada?.id,
       );
 
       state = state.copyWith(isLoading: false, citaConfirmada: respuesta);

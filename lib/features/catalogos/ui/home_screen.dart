@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../providers/catalogos_provider.dart';
 import '../data/catalogos_repository.dart';
+import '../providers/catalogos_provider.dart';
 
+/// Pantalla principal de exploración de categorías de servicios y cobertura activa.
+///
+/// Contexto: App Cliente - Inicio de navegación.
+/// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y refleja ciudades activas desde BD.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -13,13 +17,12 @@ class HomeScreen extends ConsumerWidget {
     final homeDataAsync = ref.watch(homeDataProvider);
 
     return Scaffold(
-      backgroundColor:
-          Colors.grey[50], // Fondo blanco/gris muy claro típico de estas apps
+      backgroundColor: Colors.grey[50],
       bottomNavigationBar: NavigationBar(
         selectedIndex: 0,
         onDestinationSelected: (index) {
           if (index == 2) {
-            context.push('/login'); // Botón de cuenta pide login temporalmente
+            context.push('/login');
           }
         },
         destinations: const [
@@ -40,9 +43,28 @@ class HomeScreen extends ConsumerWidget {
       body: SafeArea(
         child: homeDataAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, stack) => Center(child: Text('Error: $err')),
-          data: (data) =>
-              _buildVanguardUI(context, data.categorias, data.actividades),
+          error: (err, stack) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Error: $err', textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () => ref.invalidate(homeDataProvider),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          data: (data) => _buildVanguardUI(
+            context,
+            data.categorias,
+            data.actividades,
+            data.ciudades,
+          ),
         ),
       ),
     );
@@ -52,9 +74,16 @@ class HomeScreen extends ConsumerWidget {
     BuildContext context,
     List<Categoria> categorias,
     List<Actividad> actividades,
+    List<Ciudad> ciudades,
   ) {
+    final textoCobertura = ciudades.isEmpty
+        ? 'Sin cobertura activa'
+        : ciudades.length == 1
+        ? 'Cobertura: ${ciudades.first.nombre}'
+        : 'Cobertura: ${ciudades.length} ciudades activas';
+
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(), // Efecto de rebote suave (smooth)
+      physics: const BouncingScrollPhysics(),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -62,12 +91,48 @@ class HomeScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '¡Hola!',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '¡Hola!',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.location_on_rounded,
+                            size: 15,
+                            color: Colors.blue,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            textoCobertura,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.blue[900],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 20),
-                // Barra simulada de "¿A dónde vamos?" típica de Yango/Uber
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
@@ -110,15 +175,13 @@ class HomeScreen extends ConsumerWidget {
               crossAxisCount: 2,
               crossAxisSpacing: 16,
               mainAxisSpacing: 16,
-              childAspectRatio:
-                  0.9, // Hace las tarjetas un poco más altas que anchas
+              childAspectRatio: 0.9,
             ),
             delegate: SliverChildBuilderDelegate((context, index) {
               final categoria = categorias[index];
               return _CategoriaCard(
                 categoria: categoria,
                 onTap: () {
-                  // Navegamos a la pantalla de actividades pasando el objeto (extra)
                   context.push(
                     '/actividades',
                     extra: {
@@ -138,15 +201,33 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-// Tarjeta Individual de Categoría
 class _CategoriaCard extends StatelessWidget {
   final Categoria categoria;
   final VoidCallback onTap;
 
   const _CategoriaCard({required this.categoria, required this.onTap});
 
+  Widget _fallbackIcon() {
+    return Container(
+      height: 76,
+      width: 76,
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.1),
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(
+        Icons.medical_services_outlined,
+        size: 36,
+        color: Colors.blue,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tieneImagen =
+        categoria.imagenUrl != null && categoria.imagenUrl!.trim().isNotEmpty;
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -163,26 +244,41 @@ class _CategoriaCard extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Simulación de imagen que luego cargará el admin
-            Container(
-              height: 70,
-              width: 70,
-              decoration: BoxDecoration(
-                color: Colors.blue.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.cleaning_services_rounded,
-                size: 35,
-                color: Colors.blue,
-              ),
-            ),
+            if (tieneImagen)
+              ClipOval(
+                child: Image.network(
+                  categoria.imagenUrl!.trim(),
+                  height: 76,
+                  width: 76,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => _fallbackIcon(),
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return Container(
+                      height: 76,
+                      width: 76,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[100],
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.all(22),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    );
+                  },
+                ),
+              )
+            else
+              _fallbackIcon(),
             const SizedBox(height: 16),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
+              padding: const EdgeInsets.symmetric(horizontal: 10.0),
               child: Text(
                 categoria.nombre,
                 textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
