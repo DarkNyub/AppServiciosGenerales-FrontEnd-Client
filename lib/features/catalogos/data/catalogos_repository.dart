@@ -163,7 +163,10 @@ class Ciudad {
   }
 }
 
-/// Modelo de medio de pago activo configurado en base de datos.
+/// Modelo de medio de pago activo configurado en base de datos con su logo oficial.
+///
+/// Contexto: App Cliente - Selección de método de pago sin íconos hardcodeados.
+/// Reglas UI/Negocio: Usa imagenUrl desde BD y solo muestra fallback neutro si viene vacía.
 class MedioPago {
   final int id;
   final String nombre;
@@ -172,6 +175,7 @@ class MedioPago {
   final String tipoIntegracion;
   final bool aceptaMultiplesMonedas;
   final String monedaPorDefecto;
+  final String? imagenUrl;
 
   MedioPago({
     required this.id,
@@ -181,6 +185,7 @@ class MedioPago {
     required this.tipoIntegracion,
     required this.aceptaMultiplesMonedas,
     required this.monedaPorDefecto,
+    this.imagenUrl,
   });
 
   factory MedioPago.fromJson(Map<String, dynamic> json) {
@@ -196,6 +201,87 @@ class MedioPago {
           false,
       monedaPorDefecto:
           json['monedaPorDefecto'] ?? json['MonedaPorDefecto'] ?? 'COP',
+      imagenUrl: json['imagenUrl'] ?? json['ImagenUrl'],
+    );
+  }
+}
+
+/// Parámetros públicos operativos y listas de UI gobernados 100 % desde PostgreSQL.
+///
+/// Contexto: App Cliente - Configuración en caliente de reglas y opciones (Cero Hardcode).
+/// Reglas UI/Negocio: Permite ajustar límites de fechas, recurrencia y catálogos de dirección sin recompilar.
+class ParametrosPublicos {
+  final int horasAnticipacionMinima;
+  final int maximoDiasRecurrencia;
+  final int maximoDiasProgramacion;
+  final int ventanaConfirmacionMinutos;
+  final int porcentajePenalizacionCancelacion;
+  final List<String> tiposEdificio;
+  final List<String> etiquetasUbicacion;
+
+  const ParametrosPublicos({
+    required this.horasAnticipacionMinima,
+    required this.maximoDiasRecurrencia,
+    required this.maximoDiasProgramacion,
+    required this.ventanaConfirmacionMinutos,
+    required this.porcentajePenalizacionCancelacion,
+    required this.tiposEdificio,
+    required this.etiquetasUbicacion,
+  });
+
+  factory ParametrosPublicos.fromList(List<dynamic> items) {
+    final mapa = <String, String>{};
+    for (final raw in items) {
+      if (raw is Map<String, dynamic>) {
+        final clave = (raw['clave'] ?? raw['Clave'] ?? '')
+            .toString()
+            .trim()
+            .toUpperCase();
+        final valor = (raw['valor'] ?? raw['Valor'] ?? '').toString().trim();
+        if (clave.isNotEmpty) {
+          mapa[clave] = valor;
+        }
+      }
+    }
+
+    int parseIntObligatorio(String clave) {
+      final raw = mapa[clave];
+      final parsed = raw != null ? int.tryParse(raw) : null;
+      if (parsed == null) {
+        throw Exception(
+          'Parámetro del sistema faltante o inválido en BD: $clave',
+        );
+      }
+      return parsed;
+    }
+
+    List<String> parseListaJsonObligatoria(String clave) {
+      final raw = mapa[clave];
+      if (raw == null || raw.isEmpty) {
+        throw Exception('Lista de parámetros faltante en BD: $clave');
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        throw Exception('Formato JSON inválido en parámetro de BD: $clave');
+      }
+      return decoded
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+
+    return ParametrosPublicos(
+      horasAnticipacionMinima: parseIntObligatorio('HORAS_ANTICIPACION_MINIMA'),
+      maximoDiasRecurrencia: parseIntObligatorio('MAXIMO_DIAS_RECURRENCIA'),
+      maximoDiasProgramacion: parseIntObligatorio('MAXIMO_DIAS_PROGRAMACION'),
+      ventanaConfirmacionMinutos: parseIntObligatorio(
+        'VENTANA_CONFIRMACION_MINUTOS',
+      ),
+      porcentajePenalizacionCancelacion: parseIntObligatorio(
+        'PORCENTAJE_PENALIZACION_CANCELACION',
+      ),
+      tiposEdificio: parseListaJsonObligatoria('TIPOS_EDIFICIO'),
+      etiquetasUbicacion: parseListaJsonObligatoria('ETIQUETAS_UBICACION'),
     );
   }
 }
@@ -204,10 +290,10 @@ final catalogosRepositoryProvider = Provider<CatalogosRepository>((ref) {
   return CatalogosRepository(ref.read(dioProvider));
 });
 
-/// Repositorio HTTP de catálogos dinámicos para App Cliente.
+/// Repositorio HTTP de catálogos dinámicos y parámetros públicos para App Cliente.
 ///
 /// Contexto: App Cliente - Exploración y parámetros de solicitud.
-/// Reglas UI/Negocio: Consume únicamente catálogos activos desde el Backend (.NET 10).
+/// Reglas UI/Negocio: Consume únicamente catálogos y reglas activas desde el Backend (.NET 10).
 class CatalogosRepository {
   final Dio _dio;
 
@@ -250,6 +336,18 @@ class CatalogosRepository {
     } on DioException catch (e) {
       throw Exception(
         _extraerError(e, 'Error al cargar formulario de la actividad'),
+      );
+    }
+  }
+
+  /// GET /api/Catalogos/parametros-publicos
+  Future<ParametrosPublicos> getParametrosPublicos() async {
+    try {
+      final response = await _dio.get('/Catalogos/parametros-publicos');
+      return ParametrosPublicos.fromList(response.data as List);
+    } on DioException catch (e) {
+      throw Exception(
+        _extraerError(e, 'Error al cargar parámetros del sistema'),
       );
     }
   }

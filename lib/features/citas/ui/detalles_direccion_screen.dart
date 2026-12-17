@@ -3,8 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/widgets/custom_back_button.dart';
+import '../../catalogos/providers/catalogos_provider.dart';
 import '../providers/citas_provider.dart';
 
+/// Pantalla de captura de dirección estructurada y coordenadas GPS para una Cita.
+///
+/// Contexto: App Cliente - Configuración del punto de prestación del servicio.
+/// Reglas UI/Negocio: Obtiene TIPOS_EDIFICIO y ETIQUETAS_UBICACION desde ParametrosSistema (Cero Hardcode).
 class DetallesDireccionScreen extends ConsumerStatefulWidget {
   const DetallesDireccionScreen({super.key});
 
@@ -20,15 +25,8 @@ class _DetallesDireccionScreenState
   late final TextEditingController _detallesCtrl;
   late final TextEditingController _notasCtrl;
 
-  late String _tipoEdificio;
-  late String _etiqueta;
-
-  final List<String> _tiposEdificio = [
-    'Residencia',
-    'Apartamento',
-    'Oficina',
-    'Local comercial',
-  ];
+  String? _tipoEdificio;
+  String? _etiqueta;
 
   @override
   void initState() {
@@ -68,8 +66,19 @@ class _DetallesDireccionScreenState
   @override
   Widget build(BuildContext context) {
     final citasState = ref.watch(citasProvider);
-    final colorPrimario =
-        Colors.deepOrange; // Acento cálido estilo apps de domicilio
+    final parametrosAsync = ref.watch(parametrosPublicosProvider);
+    const colorPrimario = Colors.deepOrange;
+
+    final parametros = parametrosAsync.asData?.value;
+    final tiposEdificio = parametros?.tiposEdificio ?? const <String>[];
+    final etiquetas = parametros?.etiquetasUbicacion ?? const <String>[];
+
+    final tipoActual = tiposEdificio.contains(_tipoEdificio)
+        ? _tipoEdificio
+        : (tiposEdificio.isNotEmpty ? tiposEdificio.first : null);
+    final etiquetaActual = etiquetas.contains(_etiqueta)
+        ? _etiqueta
+        : (etiquetas.isNotEmpty ? etiquetas.first : null);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -184,20 +193,48 @@ class _DetallesDireccionScreenState
                         ),
                       ),
                       const SizedBox(height: 8),
-                      DropdownButtonFormField<String>(
-                        initialValue: _tipoEdificio,
-                        decoration: _fieldDecoration(''),
-                        items: _tiposEdificio
-                            .map(
-                              (tipo) => DropdownMenuItem(
-                                value: tipo,
-                                child: Text(tipo),
+                      parametrosAsync.when(
+                        loading: () =>
+                            const LinearProgressIndicator(minHeight: 2),
+                        error: (err, _) => Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'No se pudieron cargar opciones: $err',
+                                style: const TextStyle(
+                                  color: Colors.red,
+                                  fontSize: 12,
+                                ),
                               ),
-                            )
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) setState(() => _tipoEdificio = val);
-                        },
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  ref.invalidate(parametrosPublicosProvider),
+                              child: const Text('Reintentar'),
+                            ),
+                          ],
+                        ),
+                        data: (_) => DropdownButtonFormField<String>(
+                          key: ValueKey(tipoActual),
+                          initialValue: tipoActual,
+                          decoration: _fieldDecoration(''),
+                          items: tiposEdificio
+                              .map(
+                                (tipo) => DropdownMenuItem(
+                                  value: tipo,
+                                  child: Text(tipo),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _tipoEdificio = val);
+                            }
+                          },
+                          validator: (v) => v == null || v.isEmpty
+                              ? 'Selecciona el tipo de edificio'
+                              : null,
+                        ),
                       ),
                       const SizedBox(height: 20),
 
@@ -245,38 +282,39 @@ class _DetallesDireccionScreenState
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 12,
-                        children: ['Casa', 'Oficina', 'Otro'].map((opcion) {
-                          final seleccionado = _etiqueta == opcion;
-                          return ChoiceChip(
-                            label: Text(opcion),
-                            selected: seleccionado,
-                            onSelected: (_) =>
-                                setState(() => _etiqueta = opcion),
-                            selectedColor: colorPrimario.withValues(
-                              alpha: 0.12,
-                            ),
-                            backgroundColor: Colors.grey[100],
-                            side: BorderSide(
-                              color: seleccionado
-                                  ? colorPrimario
-                                  : Colors.transparent,
-                            ),
-                            labelStyle: TextStyle(
-                              color: seleccionado
-                                  ? colorPrimario
-                                  : Colors.black87,
-                              fontWeight: seleccionado
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                          );
-                        }).toList(),
-                      ),
+                      if (etiquetas.isNotEmpty)
+                        Wrap(
+                          spacing: 12,
+                          children: etiquetas.map((opcion) {
+                            final seleccionado = etiquetaActual == opcion;
+                            return ChoiceChip(
+                              label: Text(opcion),
+                              selected: seleccionado,
+                              onSelected: (_) =>
+                                  setState(() => _etiqueta = opcion),
+                              selectedColor: colorPrimario.withValues(
+                                alpha: 0.12,
+                              ),
+                              backgroundColor: Colors.grey[100],
+                              side: BorderSide(
+                                color: seleccionado
+                                    ? colorPrimario
+                                    : Colors.transparent,
+                              ),
+                              labelStyle: TextStyle(
+                                color: seleccionado
+                                    ? colorPrimario
+                                    : Colors.black87,
+                                fontWeight: seleccionado
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                            );
+                          }).toList(),
+                        ),
                     ],
                   ),
                 ),
@@ -289,20 +327,22 @@ class _DetallesDireccionScreenState
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: FilledButton(
-            onPressed: () {
-              if (_formKey.currentState!.validate()) {
-                ref
-                    .read(citasProvider.notifier)
-                    .guardarDireccion(
-                      direccionPrincipal: _direccionCtrl.text.trim(),
-                      tipoEdificio: _tipoEdificio,
-                      otrosDetalles: _detallesCtrl.text.trim(),
-                      etiquetaUbicacion: _etiqueta,
-                      notasOperador: _notasCtrl.text.trim(),
-                    );
-                context.pop();
-              }
-            },
+            onPressed: parametros == null
+                ? null
+                : () {
+                    if (_formKey.currentState!.validate()) {
+                      ref
+                          .read(citasProvider.notifier)
+                          .guardarDireccion(
+                            direccionPrincipal: _direccionCtrl.text.trim(),
+                            tipoEdificio: tipoActual ?? '',
+                            otrosDetalles: _detallesCtrl.text.trim(),
+                            etiquetaUbicacion: etiquetaActual ?? '',
+                            notasOperador: _notasCtrl.text.trim(),
+                          );
+                      context.pop();
+                    }
+                  },
             style: FilledButton.styleFrom(
               backgroundColor: colorPrimario,
               padding: const EdgeInsets.symmetric(vertical: 16),

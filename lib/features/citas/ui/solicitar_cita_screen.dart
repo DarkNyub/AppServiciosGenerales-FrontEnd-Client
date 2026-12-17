@@ -13,7 +13,7 @@ import 'buscando_operador_screen.dart';
 /// Pantalla de configuración, formulario dinámico (Ley 1581), recurrencia y cotización oficial de una Cita.
 ///
 /// Contexto: App Cliente - Confirmación previa al pago/emparejamiento.
-/// Reglas UI/Negocio: Renderiza campos configurables desde BD, valida consentimiento Ley 1581 y limita recurrencia a 14 días.
+/// Reglas UI/Negocio: Cero hardcode; lee límites operativos de ParametrosSistema y logos de pago desde ImagenUrl.
 class SolicitarCitaScreen extends ConsumerStatefulWidget {
   final Actividad actividad;
 
@@ -25,11 +25,8 @@ class SolicitarCitaScreen extends ConsumerStatefulWidget {
 }
 
 class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
-  static const int _maximoDiasRecurrencia = 14;
-
-  DateTime _fechaProgramada = DateTime.now().add(
-    const Duration(hours: 1, minutes: 5),
-  );
+  DateTime? _fechaProgramada;
+  bool _fechaInicializadaDesdeBd = false;
   int? _ultimaCiudadCotizadaId;
   bool _cotizacionInicialDisparada = false;
 
@@ -38,7 +35,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
   final Map<int, String> _valoresCampos = {};
   bool _aceptaLey1581 = false;
 
-  // --- ESTADO DE RECURRENCIA (MÁX. 2 SEMANAS, CITA POR CITA) ---
+  // --- ESTADO DE RECURRENCIA (GOBERNADO POR PARAMETROS DE BD) ---
   bool _esRecurrente = false;
   final List<DateTime> _fechasAdicionales = [];
 
@@ -71,36 +68,52 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     });
   }
 
-  void _dispararCotizacion(int? ciudadId) {
+  void _dispararCotizacion(int? ciudadId, DateTime fecha) {
     _ultimaCiudadCotizadaId = ciudadId;
     _cotizacionInicialDisparada = true;
     ref
         .read(citasProvider.notifier)
         .cotizarServicio(
           actividadId: widget.actividad.id,
-          fechaProgramada: _fechaProgramada,
+          fechaProgramada: fecha,
           ciudadId: ciudadId,
         );
   }
 
-  bool _esHorarioValido(DateTime fechaSeleccionada) {
-    final minimoPermitido = DateTime.now().add(const Duration(hours: 1));
-    return !fechaSeleccionada.isBefore(minimoPermitido);
+  bool _esHorarioValido(
+    DateTime fechaSeleccionada,
+    ParametrosPublicos parametros,
+  ) {
+    final ahora = DateTime.now();
+    final minimoPermitido = ahora.add(
+      Duration(hours: parametros.horasAnticipacionMinima),
+    );
+    final maximoPermitido = ahora.add(
+      Duration(days: parametros.maximoDiasProgramacion),
+    );
+    return !fechaSeleccionada.isBefore(minimoPermitido) &&
+        !fechaSeleccionada.isAfter(maximoPermitido);
   }
 
-  Future<void> _seleccionarFechaYHora() async {
+  Future<void> _seleccionarFechaYHora(ParametrosPublicos parametros) async {
     final ahora = DateTime.now();
+    final fechaBase =
+        _fechaProgramada ??
+        ahora.add(
+          Duration(hours: parametros.horasAnticipacionMinima, minutes: 5),
+        );
+
     final fecha = await showDatePicker(
       context: context,
-      initialDate: _fechaProgramada,
+      initialDate: fechaBase,
       firstDate: ahora,
-      lastDate: ahora.add(const Duration(days: 30)),
+      lastDate: ahora.add(Duration(days: parametros.maximoDiasProgramacion)),
     );
     if (fecha == null || !mounted) return;
 
     final hora = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_fechaProgramada),
+      initialTime: TimeOfDay.fromDateTime(fechaBase),
     );
     if (hora == null || !mounted) return;
 
@@ -112,11 +125,11 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
       hora.minute,
     );
 
-    if (!_esHorarioValido(combinada)) {
+    if (!_esHorarioValido(combinada, parametros)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'El servicio debe programarse mínimo 1 hora después de la hora actual.',
+            'El servicio debe programarse mínimo ${parametros.horasAnticipacionMinima} hora(s) después de ahora y hasta ${parametros.maximoDiasProgramacion} días.',
           ),
           backgroundColor: Colors.red,
         ),
@@ -126,10 +139,16 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
 
     setState(() {
       _fechaProgramada = combinada;
-      // Mantiene únicamente fechas adicionales válidas dentro del rango de 14 días desde la fecha base
-      final limite = combinada.add(
-        const Duration(days: _maximoDiasRecurrencia),
+      final limiteRecurrencia = combinada.add(
+        Duration(days: parametros.maximoDiasRecurrencia),
       );
+      final limiteGlobal = ahora.add(
+        Duration(days: parametros.maximoDiasProgramacion),
+      );
+      final limiteEfectivo = limiteRecurrencia.isBefore(limiteGlobal)
+          ? limiteRecurrencia
+          : limiteGlobal;
+
       final actualizadas = <DateTime>[];
       for (final f in _fechasAdicionales) {
         final ajustada = DateTime(
@@ -139,7 +158,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
           combinada.hour,
           combinada.minute,
         );
-        if (ajustada.isAfter(combinada) && !ajustada.isAfter(limite)) {
+        if (ajustada.isAfter(combinada) && !ajustada.isAfter(limiteEfectivo)) {
           actualizadas.add(ajustada);
         }
       }
@@ -147,19 +166,44 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         ..clear()
         ..addAll(actualizadas..sort());
     });
-    _dispararCotizacion(ref.read(citasProvider).ciudadSeleccionada?.id);
+
+    _dispararCotizacion(
+      ref.read(citasProvider).ciudadSeleccionada?.id,
+      combinada,
+    );
   }
 
-  Future<void> _agregarFechaRecurrente() async {
-    final inicioDia = DateTime(
-      _fechaProgramada.year,
-      _fechaProgramada.month,
-      _fechaProgramada.day,
-    );
+  Future<void> _agregarFechaRecurrente(ParametrosPublicos parametros) async {
+    final fechaBase = _fechaProgramada;
+    if (fechaBase == null) return;
+
+    final inicioDia = DateTime(fechaBase.year, fechaBase.month, fechaBase.day);
     final primerDiaExtra = inicioDia.add(const Duration(days: 1));
-    final ultimoDiaPermitido = inicioDia.add(
-      const Duration(days: _maximoDiasRecurrencia),
+    final limitePorRecurrencia = inicioDia.add(
+      Duration(days: parametros.maximoDiasRecurrencia),
     );
+    final limitePorProgramacion = DateTime.now().add(
+      Duration(days: parametros.maximoDiasProgramacion),
+    );
+    final ultimoDiaPermitido =
+        limitePorRecurrencia.isBefore(limitePorProgramacion)
+        ? limitePorRecurrencia
+        : DateTime(
+            limitePorProgramacion.year,
+            limitePorProgramacion.month,
+            limitePorProgramacion.day,
+          );
+
+    if (ultimoDiaPermitido.isBefore(primerDiaExtra)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La fecha base está demasiado cerca del horizonte máximo de programación.',
+          ),
+        ),
+      );
+      return;
+    }
 
     final fecha = await showDatePicker(
       context: context,
@@ -173,8 +217,8 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
       fecha.year,
       fecha.month,
       fecha.day,
-      _fechaProgramada.hour,
-      _fechaProgramada.minute,
+      fechaBase.hour,
+      fechaBase.minute,
     );
 
     if (_fechasAdicionales.any((f) => f.isAtSameMomentAs(sesion))) {
@@ -273,9 +317,23 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     const colorPrimario = Colors.deepOrange;
     final mediosPagoAsync = ref.watch(mediosPagoProvider);
     final ciudadesAsync = ref.watch(ciudadesProvider);
+    final parametrosAsync = ref.watch(parametrosPublicosProvider);
     final camposAsync = ref.watch(
       camposSolicitudActividadProvider(widget.actividad.id),
     );
+
+    final parametros = parametrosAsync.asData?.value;
+    if (parametros != null && !_fechaInicializadaDesdeBd) {
+      _fechaInicializadaDesdeBd = true;
+      Future.microtask(() {
+        if (!mounted) return;
+        setState(() {
+          _fechaProgramada = DateTime.now().add(
+            Duration(hours: parametros.horasAnticipacionMinima, minutes: 5),
+          );
+        });
+      });
+    }
 
     ref.listen<CitasState>(citasProvider, (previous, next) {
       if (next.error != null && next.error != previous?.error) {
@@ -341,12 +399,21 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                       ref
                           .read(citasProvider.notifier)
                           .seleccionarCiudad(ciudades.first);
-                      _dispararCotizacion(ciudades.first.id);
+                      if (_fechaProgramada != null) {
+                        _dispararCotizacion(
+                          ciudades.first.id,
+                          _fechaProgramada!,
+                        );
+                      }
                     });
-                  } else if (!_cotizacionInicialDisparada ||
-                      _ultimaCiudadCotizadaId != ciudadActual.id) {
+                  } else if (_fechaProgramada != null &&
+                      (!_cotizacionInicialDisparada ||
+                          _ultimaCiudadCotizadaId != ciudadActual.id)) {
                     Future.microtask(
-                      () => _dispararCotizacion(ciudadActual.id),
+                      () => _dispararCotizacion(
+                        ciudadActual.id,
+                        _fechaProgramada!,
+                      ),
                     );
                   }
 
@@ -416,7 +483,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                         ref
                             .read(citasProvider.notifier)
                             .seleccionarCiudad(elegida);
-                        _dispararCotizacion(elegida.id);
+                        if (_fechaProgramada != null) {
+                          _dispararCotizacion(elegida.id, _fechaProgramada!);
+                        }
                       },
                     ),
                   );
@@ -543,97 +612,132 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               ),
               const Divider(height: 1),
 
-              // 3. FILA INTERACTIVA DE FECHA Y HORA (+1 HORA MÍNIMO)
-              InkWell(
-                onTap: _seleccionarFechaYHora,
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+              // 3. FECHA, HORA Y RECURRENCIA (100 % PARAMETRIZADO DESDE BD)
+              parametrosAsync.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+                error: (err, _) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Row(
                     children: [
-                      const Icon(
-                        Icons.access_time_rounded,
-                        size: 24,
-                        color: Colors.black87,
-                      ),
-                      const SizedBox(width: 14),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _formatearFecha(_fechaProgramada),
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Text(
-                              'Mínimo 1 hora después de la hora actual',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey[600],
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          'No se pudieron cargar reglas de agendamiento: $err',
+                          style: const TextStyle(
+                            color: Colors.red,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
-                      const Icon(
-                        Icons.chevron_right_rounded,
-                        color: Colors.black54,
+                      TextButton(
+                        onPressed: () =>
+                            ref.invalidate(parametrosPublicosProvider),
+                        child: const Text('Reintentar'),
                       ),
                     ],
                   ),
                 ),
-              ),
-
-              // 3B. RECURRENCIA OPCIONAL (MÁX. 2 SEMANAS, CITA POR CITA)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Programar servicio recurrente',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                subtitle: Text(
-                  'Hasta 14 días • cada sesión se paga y gestiona cita por cita',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                ),
-                value: _esRecurrente,
-                onChanged: (val) {
-                  setState(() {
-                    _esRecurrente = val;
-                    if (!val) _fechasAdicionales.clear();
-                  });
-                },
-              ),
-              if (_esRecurrente) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                data: (params) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Chip(
-                      avatar: const Icon(Icons.event_available, size: 16),
-                      label: Text(
-                        'Base: ${_formatearSoloFecha(_fechaProgramada)}',
+                    InkWell(
+                      onTap: () => _seleccionarFechaYHora(params),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.access_time_rounded,
+                              size: 24,
+                              color: Colors.black87,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _fechaProgramada != null
+                                        ? _formatearFecha(_fechaProgramada!)
+                                        : 'Calculando horario disponible...',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Mínimo ${params.horasAnticipacionMinima} hora(s) de anticipación',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey[600],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: Colors.black54,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    ..._fechasAdicionales.map(
-                      (f) => InputChip(
-                        label: Text(_formatearSoloFecha(f)),
-                        onDeleted: () {
-                          setState(() => _fechasAdicionales.remove(f));
-                        },
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Programar servicio recurrente',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
+                      subtitle: Text(
+                        'Hasta ${params.maximoDiasRecurrencia} días • cada sesión se paga y gestiona cita por cita',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      ),
+                      value: _esRecurrente,
+                      onChanged: (val) {
+                        setState(() {
+                          _esRecurrente = val;
+                          if (!val) _fechasAdicionales.clear();
+                        });
+                      },
                     ),
-                    ActionChip(
-                      avatar: const Icon(Icons.add, size: 18),
-                      label: const Text('Agregar día'),
-                      onPressed: _agregarFechaRecurrente,
-                    ),
+                    if (_esRecurrente && _fechaProgramada != null) ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          Chip(
+                            avatar: const Icon(Icons.event_available, size: 16),
+                            label: Text(
+                              'Base: ${_formatearSoloFecha(_fechaProgramada!)}',
+                            ),
+                          ),
+                          ..._fechasAdicionales.map(
+                            (f) => InputChip(
+                              label: Text(_formatearSoloFecha(f)),
+                              onDeleted: () {
+                                setState(() => _fechasAdicionales.remove(f));
+                              },
+                            ),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.add, size: 18),
+                            label: const Text('Agregar día'),
+                            onPressed: () => _agregarFechaRecurrente(params),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 8),
-              ],
+              ),
 
               // 3C. FORMULARIO DINÁMICO DE LA ACTIVIDAD (OCP + LEY 1581)
               camposAsync.when(
@@ -706,7 +810,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               ),
               const Divider(height: 24),
 
-              // 4. MÉTODO DE PAGO (Dinámico desde Base de Datos)
+              // 4. MÉTODO DE PAGO (Dinámico desde BD con ImagenUrl; cero switches de íconos)
               const Row(
                 children: [
                   Icon(Icons.account_balance_wallet_outlined, size: 22),
@@ -756,7 +860,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                           subtitulo: medio.esPorApi
                               ? 'Pago en línea (${medio.monedaPorDefecto})'
                               : '${medio.tipoIntegracion} (${medio.monedaPorDefecto})',
-                          icono: _iconoPorCodigo(medio.codigo),
+                          imagenUrl: medio.imagenUrl,
                           seleccionado: seleccionado,
                           onTap: () => ref
                               .read(citasProvider.notifier)
@@ -835,14 +939,18 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                   child: Center(child: CircularProgressIndicator()),
                 )
               : FilledButton(
-                  onPressed: citasState.isCotizando
+                  onPressed:
+                      citasState.isCotizando ||
+                          parametros == null ||
+                          _fechaProgramada == null
                       ? null
                       : () async {
-                          if (!_esHorarioValido(_fechaProgramada)) {
+                          final fechaElegida = _fechaProgramada!;
+                          if (!_esHorarioValido(fechaElegida, parametros)) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Ajusta la hora: debe ser mínimo 1 hora después de ahora.',
+                                  'Ajusta la hora: debe tener mínimo ${parametros.horasAnticipacionMinima} hora(s) de anticipación.',
                                 ),
                                 backgroundColor: Colors.red,
                               ),
@@ -860,7 +968,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                               .read(citasProvider.notifier)
                               .solicitarCita(
                                 actividadId: widget.actividad.id,
-                                fechaProgramada: _fechaProgramada,
+                                fechaProgramada: fechaElegida,
                                 respuestasCampos: respuestas,
                                 aceptaTratamientoDatosSensibles: _aceptaLey1581,
                                 fechasAdicionales: _esRecurrente
@@ -879,7 +987,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                                 nombreServicio: totalSesiones > 1
                                     ? '${widget.actividad.nombre} ($totalSesiones sesiones)'
                                     : widget.actividad.nombre,
-                                fechaProgramada: _fechaProgramada,
+                                fechaProgramada: fechaElegida,
                                 direccion: estadoActual.direccionCompleta,
                                 metodoPago:
                                     estadoActual
@@ -1049,8 +1157,12 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
             ),
             const SizedBox(height: 8),
             TextButton.icon(
-              onPressed: () =>
-                  _dispararCotizacion(citasState.ciudadSeleccionada?.id),
+              onPressed: _fechaProgramada == null
+                  ? null
+                  : () => _dispararCotizacion(
+                      citasState.ciudadSeleccionada?.id,
+                      _fechaProgramada!,
+                    ),
               icon: const Icon(Icons.refresh, size: 18),
               label: const Text('Reintentar cotización'),
             ),
@@ -1099,10 +1211,28 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     );
   }
 
+  Widget _buildIconoMetodoPago(String? imagenUrl) {
+    const fallback = Icon(Icons.payments_outlined, color: Colors.black87);
+    if (imagenUrl == null || imagenUrl.trim().isEmpty) {
+      return fallback;
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.network(
+        imagenUrl.trim(),
+        width: 28,
+        height: 28,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => fallback,
+      ),
+    );
+  }
+
   Widget _buildMetodoPagoTile({
     required String titulo,
     required String subtitulo,
-    required IconData icono,
+    required String? imagenUrl,
     required bool seleccionado,
     required VoidCallback onTap,
   }) {
@@ -1120,7 +1250,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         ),
         child: Row(
           children: [
-            Icon(icono, color: Colors.black87),
+            _buildIconoMetodoPago(imagenUrl),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1177,18 +1307,5 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         ),
       ],
     );
-  }
-}
-
-IconData _iconoPorCodigo(String codigo) {
-  switch (codigo.toUpperCase()) {
-    case 'NEQUI':
-      return Icons.phone_android_rounded;
-    case 'PSE':
-      return Icons.account_balance_rounded;
-    case 'MERCADOPAGO':
-      return Icons.credit_card_rounded;
-    default:
-      return Icons.payments_outlined;
   }
 }

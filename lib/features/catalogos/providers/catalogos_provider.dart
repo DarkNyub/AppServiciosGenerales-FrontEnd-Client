@@ -49,6 +49,13 @@ final mediosPagoProvider = FutureProvider.autoDispose<List<MedioPago>>((
   return await repository.getMediosPago();
 });
 
+/// Obtiene los parámetros públicos operativos y listas de UI desde PostgreSQL (Cero Hardcode).
+final parametrosPublicosProvider =
+    FutureProvider.autoDispose<ParametrosPublicos>((ref) async {
+      final repository = ref.read(catalogosRepositoryProvider);
+      return await repository.getParametrosPublicos();
+    });
+
 /// Obtiene los campos dinámicos activos de la etapa Solicitud para una Actividad.
 final camposSolicitudActividadProvider = FutureProvider.autoDispose
     .family<List<CampoActividad>, int>((ref, actividadId) async {
