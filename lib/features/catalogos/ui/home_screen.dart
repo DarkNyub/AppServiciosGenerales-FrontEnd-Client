@@ -2,28 +2,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../citas/ui/actividad_citas_tab.dart';
 import '../data/catalogos_repository.dart';
 import '../providers/catalogos_provider.dart';
 
-/// Pantalla principal de exploración de categorías de servicios y cobertura activa.
+/// Pantalla principal con navegación entre Explorar servicios y Actividad en vivo.
 ///
-/// Contexto: App Cliente - Inicio de navegación.
-/// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y refleja ciudades activas desde BD.
-class HomeScreen extends ConsumerWidget {
+/// Contexto: App Cliente - Inicio de navegación y seguimiento de servicios.
+/// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y refleja ciudades y citas activas desde BD.
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  int _selectedIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
     final homeDataAsync = ref.watch(homeDataProvider);
 
     return Scaffold(
       backgroundColor: Colors.grey[50],
       bottomNavigationBar: NavigationBar(
-        selectedIndex: 0,
+        selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
           if (index == 2) {
             context.push('/login');
+            return;
           }
+          setState(() => _selectedIndex = index);
         },
         destinations: const [
           NavigationDestination(
@@ -41,31 +51,33 @@ class HomeScreen extends ConsumerWidget {
         ],
       ),
       body: SafeArea(
-        child: homeDataAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, stack) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('Error: $err', textAlign: TextAlign.center),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () => ref.invalidate(homeDataProvider),
-                    child: const Text('Reintentar'),
+        child: _selectedIndex == 1
+            ? const ActividadCitasTab()
+            : homeDataAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, stack) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24.0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Error: $err', textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => ref.invalidate(homeDataProvider),
+                          child: const Text('Reintentar'),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
+                ),
+                data: (data) => _buildVanguardUI(
+                  context,
+                  data.categorias,
+                  data.actividades,
+                  data.ciudades,
+                ),
               ),
-            ),
-          ),
-          data: (data) => _buildVanguardUI(
-            context,
-            data.categorias,
-            data.actividades,
-            data.ciudades,
-          ),
-        ),
       ),
     );
   }

@@ -124,14 +124,101 @@ class RespuestaCita {
   }
 }
 
+/// Resumen operativo en vivo de una Cita perteneciente al cliente autenticado.
+///
+/// Contexto: App Cliente - Seguimiento en BuscandoOperadorScreen y pestaña Actividad.
+/// Reglas UI/Negocio: Estado y datos del operador provienen directamente del Backend (.NET 10).
+class CitaCliente {
+  final int citaId;
+  final int estadoId;
+  final String estado;
+  final int actividadId;
+  final String actividadNombre;
+  final String ciudadNombre;
+  final DateTime fechaSolicitudUtc;
+  final DateTime fechaProgramadaUtc;
+  final String direccionServicio;
+  final int precioTotal;
+  final String? medioPagoNombre;
+  final String? grupoRecurrenciaId;
+  final int? indiceRecurrencia;
+  final int? operadorId;
+  final String? operadorNombre;
+  final String? operadorTelefono;
+
+  const CitaCliente({
+    required this.citaId,
+    required this.estadoId,
+    required this.estado,
+    required this.actividadId,
+    required this.actividadNombre,
+    required this.ciudadNombre,
+    required this.fechaSolicitudUtc,
+    required this.fechaProgramadaUtc,
+    required this.direccionServicio,
+    required this.precioTotal,
+    this.medioPagoNombre,
+    this.grupoRecurrenciaId,
+    this.indiceRecurrencia,
+    this.operadorId,
+    this.operadorNombre,
+    this.operadorTelefono,
+  });
+
+  bool get esCancelable => estado == 'Pendiente' || estado == 'Asignada';
+
+  factory CitaCliente.fromJson(Map<String, dynamic> json) {
+    final solicitudRaw =
+        (json['fechaSolicitudUtc'] ?? json['FechaSolicitudUtc'] ?? '')
+            .toString();
+    final programadaRaw =
+        (json['fechaProgramadaUtc'] ?? json['FechaProgramadaUtc'] ?? '')
+            .toString();
+
+    return CitaCliente(
+      citaId: ((json['citaId'] ?? json['CitaId'] ?? 0) as num).toInt(),
+      estadoId: ((json['estadoId'] ?? json['EstadoId'] ?? 0) as num).toInt(),
+      estado: (json['estado'] ?? json['Estado'] ?? 'Pendiente').toString(),
+      actividadId: ((json['actividadId'] ?? json['ActividadId'] ?? 0) as num)
+          .toInt(),
+      actividadNombre:
+          (json['actividadNombre'] ?? json['ActividadNombre'] ?? '').toString(),
+      ciudadNombre: (json['ciudadNombre'] ?? json['CiudadNombre'] ?? '')
+          .toString(),
+      fechaSolicitudUtc:
+          DateTime.tryParse(solicitudRaw) ?? DateTime.now().toUtc(),
+      fechaProgramadaUtc:
+          DateTime.tryParse(programadaRaw) ?? DateTime.now().toUtc(),
+      direccionServicio:
+          (json['direccionServicio'] ?? json['DireccionServicio'] ?? '')
+              .toString(),
+      precioTotal: ((json['precioTotal'] ?? json['PrecioTotal'] ?? 0) as num)
+          .toInt(),
+      medioPagoNombre: (json['medioPagoNombre'] ?? json['MedioPagoNombre'])
+          ?.toString(),
+      grupoRecurrenciaId:
+          (json['grupoRecurrenciaId'] ?? json['GrupoRecurrenciaId'])
+              ?.toString(),
+      indiceRecurrencia:
+          ((json['indiceRecurrencia'] ?? json['IndiceRecurrencia']) as num?)
+              ?.toInt(),
+      operadorId: ((json['operadorId'] ?? json['OperadorId']) as num?)?.toInt(),
+      operadorNombre: (json['operadorNombre'] ?? json['OperadorNombre'])
+          ?.toString(),
+      operadorTelefono: (json['operadorTelefono'] ?? json['OperadorTelefono'])
+          ?.toString(),
+    );
+  }
+}
+
 final citasRepositoryProvider = Provider<CitasRepository>((ref) {
   return CitasRepository(ref.read(dioProvider));
 });
 
-/// Repositorio encargado de cotizar, solicitar y cancelar Citas contra el Backend Central.
+/// Repositorio encargado de cotizar, solicitar, consultar y cancelar Citas contra el Backend Central.
 ///
-/// Contexto: App Cliente - Cotización, creación (única o recurrente) y cancelación de Citas.
-/// Reglas UI/Negocio: Nunca envía montos; envía respuestas dinámicas, consentimiento Ley 1581 y fechas adicionales UTC.
+/// Contexto: App Cliente - Cotización, creación (única o recurrente), seguimiento y cancelación de Citas.
+/// Reglas UI/Negocio: Nunca envía montos; consulta estados en vivo y delega reglas 100 % al servidor.
 class CitasRepository {
   final Dio _dio;
 
@@ -211,6 +298,38 @@ class CitasRepository {
                 e.response?.data['Mensaje'] ??
                 'No se pudo procesar la solicitud')
           : 'Error de conexión al solicitar el servicio';
+      throw Exception(mensajeError);
+    }
+  }
+
+  /// GET /api/Citas/mis-citas (historial y servicios activos del cliente).
+  Future<List<CitaCliente>> getMisCitas() async {
+    try {
+      final response = await _dio.get('/Citas/mis-citas');
+      return (response.data as List)
+          .map((e) => CitaCliente.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      final mensajeError = e.response?.data is Map
+          ? (e.response?.data['mensaje'] ??
+                e.response?.data['Mensaje'] ??
+                'No se pudieron cargar tus servicios')
+          : 'Error de conexión al consultar tus servicios';
+      throw Exception(mensajeError);
+    }
+  }
+
+  /// GET /api/Citas/{id} (estado en vivo de una cita propia).
+  Future<CitaCliente> getDetalleCita(int citaId) async {
+    try {
+      final response = await _dio.get('/Citas/$citaId');
+      return CitaCliente.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      final mensajeError = e.response?.data is Map
+          ? (e.response?.data['mensaje'] ??
+                e.response?.data['Mensaje'] ??
+                'No se pudo consultar el estado de la cita')
+          : 'Error de conexión al consultar la cita';
       throw Exception(mensajeError);
     }
   }
