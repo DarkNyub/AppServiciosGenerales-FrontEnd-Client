@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -59,6 +61,64 @@ class Actividad {
       requiereEquipo: json['requiereEquipo'] ?? json['RequiereEquipo'] ?? false,
       imagenUrl: json['imagenUrl'] ?? json['ImagenUrl'],
       activo: json['activo'] ?? json['Activo'] ?? true,
+    );
+  }
+}
+
+/// Modelo de campo dinámico configurable para una Actividad (OCP / Ley 1581).
+///
+/// Contexto: App Cliente - Formulario dinámico previo a confirmar una Cita.
+/// Reglas UI/Negocio: Renderiza controles según tipoDato y activa consentimiento Ley 1581 si esDatoSensible es true.
+class CampoActividad {
+  final int id;
+  final int actividadId;
+  final String clave;
+  final String etiqueta;
+  final String tipoDato;
+  final String? opcionesJson;
+  final bool requerido;
+  final bool esDatoSensible;
+  final int orden;
+
+  const CampoActividad({
+    required this.id,
+    required this.actividadId,
+    required this.clave,
+    required this.etiqueta,
+    required this.tipoDato,
+    this.opcionesJson,
+    required this.requerido,
+    required this.esDatoSensible,
+    required this.orden,
+  });
+
+  /// Convierte opcionesJson a lista de textos cuando tipoDato es SELECCION.
+  List<String> get opciones {
+    if (opcionesJson == null || opcionesJson!.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(opcionesJson!);
+      if (decoded is List) {
+        return decoded.map((e) => e.toString()).toList();
+      }
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  factory CampoActividad.fromJson(Map<String, dynamic> json) {
+    return CampoActividad(
+      id: json['id'] ?? json['Id'],
+      actividadId: json['actividadId'] ?? json['ActividadId'] ?? 0,
+      clave: json['clave'] ?? json['Clave'] ?? '',
+      etiqueta: json['etiqueta'] ?? json['Etiqueta'] ?? '',
+      tipoDato: (json['tipoDato'] ?? json['TipoDato'] ?? 'TEXTO')
+          .toString()
+          .toUpperCase(),
+      opcionesJson: json['opcionesJson'] ?? json['OpcionesJson'],
+      requerido: json['requerido'] ?? json['Requerido'] ?? false,
+      esDatoSensible: json['esDatoSensible'] ?? json['EsDatoSensible'] ?? false,
+      orden: ((json['orden'] ?? json['Orden'] ?? 0) as num).toInt(),
     );
   }
 }
@@ -172,6 +232,25 @@ class CatalogosRepository {
           .toList();
     } on DioException catch (e) {
       throw Exception(_extraerError(e, 'Error al cargar actividades'));
+    }
+  }
+
+  /// GET /api/Catalogos/actividades/{actividadId}/campos?etapa=Solicitud
+  Future<List<CampoActividad>> getCamposSolicitudActividad(
+    int actividadId,
+  ) async {
+    try {
+      final response = await _dio.get(
+        '/Catalogos/actividades/$actividadId/campos',
+        queryParameters: {'etapa': 'Solicitud'},
+      );
+      return (response.data as List)
+          .map((e) => CampoActividad.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw Exception(
+        _extraerError(e, 'Error al cargar formulario de la actividad'),
+      );
     }
   }
 

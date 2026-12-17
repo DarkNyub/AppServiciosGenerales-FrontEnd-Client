@@ -221,10 +221,13 @@ class CitasNotifier extends Notifier<CitasState> {
     }
   }
 
-  /// Envía la cita al backend delegando 100 % del cálculo financiero al servidor.
+  /// Envía la cita (única o recurrente) al backend con respuestas dinámicas y consentimiento Ley 1581.
   Future<bool> solicitarCita({
     required int actividadId,
     required DateTime fechaProgramada,
+    List<RespuestaCampoInput>? respuestasCampos,
+    bool aceptaTratamientoDatosSensibles = false,
+    List<DateTime>? fechasAdicionales,
   }) async {
     if (!state.tieneDireccion) {
       state = state.copyWith(
@@ -257,6 +260,9 @@ class CitasNotifier extends Notifier<CitasState> {
         longitudSolicitud: state.longitud!,
         medioPagoId: state.medioPagoSeleccionado!.id,
         ciudadId: state.ciudadSeleccionada?.id,
+        respuestasCampos: respuestasCampos,
+        aceptaTratamientoDatosSensibles: aceptaTratamientoDatosSensibles,
+        fechasAdicionales: fechasAdicionales,
       );
 
       state = state.copyWith(isLoading: false, citaConfirmada: respuesta);

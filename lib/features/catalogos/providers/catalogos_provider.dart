@@ -48,3 +48,10 @@ final mediosPagoProvider = FutureProvider.autoDispose<List<MedioPago>>((
   final repository = ref.read(catalogosRepositoryProvider);
   return await repository.getMediosPago();
 });
+
+/// Obtiene los campos dinámicos activos de la etapa Solicitud para una Actividad.
+final camposSolicitudActividadProvider = FutureProvider.autoDispose
+    .family<List<CampoActividad>, int>((ref, actividadId) async {
+      final repository = ref.read(catalogosRepositoryProvider);
+      return await repository.getCamposSolicitudActividad(actividadId);
+    });

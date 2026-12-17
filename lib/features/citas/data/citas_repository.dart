@@ -24,6 +24,22 @@ class ItemTarifa {
   }
 }
 
+/// Respuesta de usuario para un campo dinámico configurado en la Actividad.
+class RespuestaCampoInput {
+  final int campoActividadId;
+  final String valor;
+
+  const RespuestaCampoInput({
+    required this.campoActividadId,
+    required this.valor,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'campoActividadId': campoActividadId,
+    'valor': valor,
+  };
+}
+
 /// Respuesta oficial devuelta por POST /api/Citas/cotizar.
 ///
 /// Contexto: App Cliente - Previsualización del desglose financiero antes de confirmar.
@@ -64,29 +80,46 @@ class CotizacionCita {
   }
 }
 
-/// Modelo de respuesta oficial devuelto por POST /api/Citas/solicitar.
+/// Modelo de respuesta oficial devuelto por POST /api/Citas/solicitar (única o recurrente).
 ///
 /// Contexto: App Cliente - Confirmación de solicitud de Cita.
-/// Reglas UI/Negocio: El totalPagar y desgloseJson provienen exclusivamente del Backend (.NET 10).
+/// Reglas UI/Negocio: El totalPagar, desgloseJson y citasCreadasIds provienen exclusivamente del Backend.
 class RespuestaCita {
   final String mensaje;
   final int? citaId;
   final int? totalPagar;
   final String? desgloseJson;
+  final String? grupoRecurrenciaId;
+  final List<int> citasCreadasIds;
+  final int cantidadCitas;
 
   RespuestaCita({
     required this.mensaje,
     this.citaId,
     this.totalPagar,
     this.desgloseJson,
+    this.grupoRecurrenciaId,
+    this.citasCreadasIds = const [],
+    this.cantidadCitas = 1,
   });
 
   factory RespuestaCita.fromJson(Map<String, dynamic> json) {
+    final rawIds =
+        (json['citasCreadasIds'] ?? json['CitasCreadasIds']) as List?;
+    final ids = rawIds == null
+        ? const <int>[]
+        : rawIds.map((e) => (e as num).toInt()).toList();
     return RespuestaCita(
       mensaje: json['mensaje'] ?? json['Mensaje'] ?? 'Cita creada con éxito',
       citaId: json['citaId'] ?? json['CitaId'],
       totalPagar: json['totalPagar'] ?? json['TotalPagar'],
       desgloseJson: json['desgloseJson'] ?? json['DesgloseJson'],
+      grupoRecurrenciaId:
+          json['grupoRecurrenciaId'] ?? json['GrupoRecurrenciaId'],
+      citasCreadasIds: ids,
+      cantidadCitas:
+          ((json['cantidadCitas'] ?? json['CantidadCitas'] ?? 1) as num)
+              .toInt(),
     );
   }
 }
@@ -95,10 +128,10 @@ final citasRepositoryProvider = Provider<CitasRepository>((ref) {
   return CitasRepository(ref.read(dioProvider));
 });
 
-/// Repositorio encargado de cotizar y enviar solicitudes de Cita al Backend Central.
+/// Repositorio encargado de cotizar, solicitar y cancelar Citas contra el Backend Central.
 ///
-/// Contexto: App Cliente - Cotización y creación de Citas.
-/// Reglas UI/Negocio: Nunca envía montos ni recargos; delega 100 % el cálculo al servidor.
+/// Contexto: App Cliente - Cotización, creación (única o recurrente) y cancelación de Citas.
+/// Reglas UI/Negocio: Nunca envía montos; envía respuestas dinámicas, consentimiento Ley 1581 y fechas adicionales UTC.
 class CitasRepository {
   final Dio _dio;
 
@@ -131,7 +164,7 @@ class CitasRepository {
     }
   }
 
-  /// Envía la solicitud de cita con dirección, coordenadas GPS, ciudad y medio de pago elegido.
+  /// Envía la solicitud de cita única o recurrente con respuestas dinámicas y consentimiento Ley 1581.
   Future<RespuestaCita> solicitarCita({
     required int actividadId,
     required DateTime fechaProgramada,
@@ -142,6 +175,9 @@ class CitasRepository {
     required double longitudSolicitud,
     int? medioPagoId,
     int? ciudadId,
+    List<RespuestaCampoInput>? respuestasCampos,
+    bool aceptaTratamientoDatosSensibles = false,
+    List<DateTime>? fechasAdicionales,
   }) async {
     try {
       final response = await _dio.post(
@@ -156,6 +192,15 @@ class CitasRepository {
           'longitudSolicitud': longitudSolicitud,
           'medioPagoId': medioPagoId,
           'ciudadId': ciudadId,
+          if (respuestasCampos != null && respuestasCampos.isNotEmpty)
+            'respuestasCampos': respuestasCampos
+                .map((r) => r.toJson())
+                .toList(),
+          'aceptaTratamientoDatosSensibles': aceptaTratamientoDatosSensibles,
+          if (fechasAdicionales != null && fechasAdicionales.isNotEmpty)
+            'fechasAdicionales': fechasAdicionales
+                .map((f) => f.toUtc().toIso8601String())
+                .toList(),
         },
       );
 
@@ -166,6 +211,30 @@ class CitasRepository {
                 e.response?.data['Mensaje'] ??
                 'No se pudo procesar la solicitud')
           : 'Error de conexión al solicitar el servicio';
+      throw Exception(mensajeError);
+    }
+  }
+
+  /// Cancela una cita puntual o las sesiones subsecuentes de su grupo recurrente.
+  Future<int> cancelarCita({
+    required int citaId,
+    bool cancelarSubsecuentes = false,
+  }) async {
+    try {
+      final response = await _dio.put(
+        '/Citas/$citaId/cancelar',
+        data: {'cancelarSubsecuentes': cancelarSubsecuentes},
+      );
+      final data = response.data as Map<String, dynamic>;
+      return ((data['cantidadCanceladas'] ?? data['CantidadCanceladas'] ?? 1)
+              as num)
+          .toInt();
+    } on DioException catch (e) {
+      final mensajeError = e.response?.data is Map
+          ? (e.response?.data['mensaje'] ??
+                e.response?.data['Mensaje'] ??
+                'No se pudo cancelar la cita')
+          : 'Error de conexión al cancelar la cita';
       throw Exception(mensajeError);
     }
   }

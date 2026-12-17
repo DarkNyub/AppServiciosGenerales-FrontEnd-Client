@@ -6,13 +6,14 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../core/widgets/custom_back_button.dart';
 import '../../catalogos/data/catalogos_repository.dart';
 import '../../catalogos/providers/catalogos_provider.dart';
+import '../data/citas_repository.dart';
 import '../providers/citas_provider.dart';
 import 'buscando_operador_screen.dart';
 
-/// Pantalla de configuración, cotización oficial en servidor y solicitud de una Cita.
+/// Pantalla de configuración, formulario dinámico (Ley 1581), recurrencia y cotización oficial de una Cita.
 ///
 /// Contexto: App Cliente - Confirmación previa al pago/emparejamiento.
-/// Reglas UI/Negocio: Autoselecciona ciudad única (Bogotá D.C. en MVP) y muestra desglose oficial de POST /Citas/cotizar.
+/// Reglas UI/Negocio: Renderiza campos configurables desde BD, valida consentimiento Ley 1581 y limita recurrencia a 14 días.
 class SolicitarCitaScreen extends ConsumerStatefulWidget {
   final Actividad actividad;
 
@@ -24,11 +25,22 @@ class SolicitarCitaScreen extends ConsumerStatefulWidget {
 }
 
 class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
+  static const int _maximoDiasRecurrencia = 14;
+
   DateTime _fechaProgramada = DateTime.now().add(
     const Duration(hours: 1, minutes: 5),
   );
   int? _ultimaCiudadCotizadaId;
   bool _cotizacionInicialDisparada = false;
+
+  // --- ESTADO DE FORMULARIO DINÁMICO Y LEY 1581 ---
+  final Map<int, TextEditingController> _textoControllers = {};
+  final Map<int, String> _valoresCampos = {};
+  bool _aceptaLey1581 = false;
+
+  // --- ESTADO DE RECURRENCIA (MÁX. 2 SEMANAS, CITA POR CITA) ---
+  bool _esRecurrente = false;
+  final List<DateTime> _fechasAdicionales = [];
 
   @override
   void initState() {
@@ -38,6 +50,24 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
       if (estado.latitud == null) {
         ref.read(citasProvider.notifier).obtenerUbicacionActual();
       }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final ctrl in _textoControllers.values) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _controllerParaCampo(int campoId) {
+    return _textoControllers.putIfAbsent(campoId, () {
+      final ctrl = TextEditingController(text: _valoresCampos[campoId] ?? '');
+      ctrl.addListener(() {
+        _valoresCampos[campoId] = ctrl.text;
+      });
+      return ctrl;
     });
   }
 
@@ -94,8 +124,89 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
       return;
     }
 
-    setState(() => _fechaProgramada = combinada);
+    setState(() {
+      _fechaProgramada = combinada;
+      // Mantiene únicamente fechas adicionales válidas dentro del rango de 14 días desde la fecha base
+      final limite = combinada.add(
+        const Duration(days: _maximoDiasRecurrencia),
+      );
+      final actualizadas = <DateTime>[];
+      for (final f in _fechasAdicionales) {
+        final ajustada = DateTime(
+          f.year,
+          f.month,
+          f.day,
+          combinada.hour,
+          combinada.minute,
+        );
+        if (ajustada.isAfter(combinada) && !ajustada.isAfter(limite)) {
+          actualizadas.add(ajustada);
+        }
+      }
+      _fechasAdicionales
+        ..clear()
+        ..addAll(actualizadas..sort());
+    });
     _dispararCotizacion(ref.read(citasProvider).ciudadSeleccionada?.id);
+  }
+
+  Future<void> _agregarFechaRecurrente() async {
+    final inicioDia = DateTime(
+      _fechaProgramada.year,
+      _fechaProgramada.month,
+      _fechaProgramada.day,
+    );
+    final primerDiaExtra = inicioDia.add(const Duration(days: 1));
+    final ultimoDiaPermitido = inicioDia.add(
+      const Duration(days: _maximoDiasRecurrencia),
+    );
+
+    final fecha = await showDatePicker(
+      context: context,
+      initialDate: primerDiaExtra,
+      firstDate: primerDiaExtra,
+      lastDate: ultimoDiaPermitido,
+    );
+    if (fecha == null || !mounted) return;
+
+    final sesion = DateTime(
+      fecha.year,
+      fecha.month,
+      fecha.day,
+      _fechaProgramada.hour,
+      _fechaProgramada.minute,
+    );
+
+    if (_fechasAdicionales.any((f) => f.isAtSameMomentAs(sesion))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Esa fecha ya está agregada en tu serie recurrente.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _fechasAdicionales.add(sesion);
+      _fechasAdicionales.sort();
+    });
+  }
+
+  Future<void> _seleccionarFechaCampo(CampoActividad campo) async {
+    final ahora = DateTime.now();
+    final elegida = await showDatePicker(
+      context: context,
+      initialDate: ahora,
+      firstDate: DateTime(1920),
+      lastDate: ahora.add(const Duration(days: 365 * 2)),
+    );
+    if (elegida == null || !mounted) return;
+
+    final iso =
+        '${elegida.year.toString().padLeft(4, '0')}-${elegida.month.toString().padLeft(2, '0')}-${elegida.day.toString().padLeft(2, '0')}';
+    setState(() {
+      _valoresCampos[campo.id] = iso;
+    });
   }
 
   String _formatearFecha(DateTime dt) {
@@ -106,12 +217,65 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     return '$dia/$mes/${dt.year} • $hora:$min';
   }
 
+  String _formatearSoloFecha(DateTime dt) {
+    final dia = dt.day.toString().padLeft(2, '0');
+    final mes = dt.month.toString().padLeft(2, '0');
+    return '$dia/$mes/${dt.year}';
+  }
+
+  List<RespuestaCampoInput>? _validarYConstruirRespuestas(
+    List<CampoActividad> campos,
+  ) {
+    final respuestas = <RespuestaCampoInput>[];
+    final tieneSensibles = campos.any((c) => c.esDatoSensible);
+
+    for (final campo in campos) {
+      String valor = (_valoresCampos[campo.id] ?? '').trim();
+      if (campo.tipoDato == 'BOOLEANO' && valor.isEmpty) {
+        valor = 'false';
+      }
+
+      if (campo.requerido && valor.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Completa el campo obligatorio: ${campo.etiqueta}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return null;
+      }
+
+      if (valor.isNotEmpty) {
+        respuestas.add(
+          RespuestaCampoInput(campoActividadId: campo.id, valor: valor),
+        );
+      }
+    }
+
+    if (tieneSensibles && !_aceptaLey1581) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Debes aceptar la autorización de tratamiento de datos sensibles (Ley 1581).',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return null;
+    }
+
+    return respuestas;
+  }
+
   @override
   Widget build(BuildContext context) {
     final citasState = ref.watch(citasProvider);
     const colorPrimario = Colors.deepOrange;
     final mediosPagoAsync = ref.watch(mediosPagoProvider);
     final ciudadesAsync = ref.watch(ciudadesProvider);
+    final camposAsync = ref.watch(
+      camposSolicitudActividadProvider(widget.actividad.id),
+    );
 
     ref.listen<CitasState>(citasProvider, (previous, next) {
       if (next.error != null && next.error != previous?.error) {
@@ -120,6 +284,8 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         );
       }
     });
+
+    final totalSesiones = 1 + (_esRecurrente ? _fechasAdicionales.length : 0);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -420,6 +586,124 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                   ),
                 ),
               ),
+
+              // 3B. RECURRENCIA OPCIONAL (MÁX. 2 SEMANAS, CITA POR CITA)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Programar servicio recurrente',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  'Hasta 14 días • cada sesión se paga y gestiona cita por cita',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                ),
+                value: _esRecurrente,
+                onChanged: (val) {
+                  setState(() {
+                    _esRecurrente = val;
+                    if (!val) _fechasAdicionales.clear();
+                  });
+                },
+              ),
+              if (_esRecurrente) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(
+                      avatar: const Icon(Icons.event_available, size: 16),
+                      label: Text(
+                        'Base: ${_formatearSoloFecha(_fechaProgramada)}',
+                      ),
+                    ),
+                    ..._fechasAdicionales.map(
+                      (f) => InputChip(
+                        label: Text(_formatearSoloFecha(f)),
+                        onDeleted: () {
+                          setState(() => _fechasAdicionales.remove(f));
+                        },
+                      ),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.add, size: 18),
+                      label: const Text('Agregar día'),
+                      onPressed: _agregarFechaRecurrente,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+
+              // 3C. FORMULARIO DINÁMICO DE LA ACTIVIDAD (OCP + LEY 1581)
+              camposAsync.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+                error: (err, _) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    'No se pudieron cargar los requisitos de la actividad: $err',
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                  ),
+                ),
+                data: (campos) {
+                  if (campos.isEmpty) return const SizedBox.shrink();
+                  final tieneSensibles = campos.any((c) => c.esDatoSensible);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Divider(height: 28),
+                      const Row(
+                        children: [
+                          Icon(Icons.assignment_outlined, size: 22),
+                          SizedBox(width: 10),
+                          Text(
+                            'Detalles requeridos del servicio',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      ...campos.map(_buildCampoDinamico),
+                      if (tieneSensibles) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: _aceptaLey1581,
+                            onChanged: (v) =>
+                                setState(() => _aceptaLey1581 = v ?? false),
+                            title: const Text(
+                              'Autorización de datos sensibles (Ley 1581)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Autorizo el tratamiento confidencial de los datos clínicos o sensibles ingresados únicamente para prestar este servicio.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
               const Divider(height: 24),
 
               // 4. MÉTODO DE PAGO (Dinámico desde Base de Datos)
@@ -509,6 +793,15 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                               color: Colors.grey[600],
                             ),
                           ),
+                        if (totalSesiones > 1)
+                          Text(
+                            '$totalSesiones sesiones programadas (pago cita por cita)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.blue[800],
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -517,7 +810,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               const SizedBox(height: 20),
 
               // 6. COTIZACIÓN OFICIAL EN TIEMPO REAL DESDE EL BACKEND (.NET 10)
-              _buildBloqueCotizacion(citasState),
+              _buildBloqueCotizacion(citasState, totalSesiones),
               const SizedBox(height: 24),
             ],
           ),
@@ -557,11 +850,22 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                             return;
                           }
 
+                          final campos = camposAsync.asData?.value ?? const [];
+                          final respuestas = _validarYConstruirRespuestas(
+                            campos,
+                          );
+                          if (respuestas == null) return;
+
                           final exito = await ref
                               .read(citasProvider.notifier)
                               .solicitarCita(
                                 actividadId: widget.actividad.id,
                                 fechaProgramada: _fechaProgramada,
+                                respuestasCampos: respuestas,
+                                aceptaTratamientoDatosSensibles: _aceptaLey1581,
+                                fechasAdicionales: _esRecurrente
+                                    ? _fechasAdicionales
+                                    : null,
                               );
 
                           if (exito && context.mounted) {
@@ -572,7 +876,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                               '/buscando-operador',
                               extra: BuscandoOperadorArgs(
                                 citaId: confirmada?.citaId,
-                                nombreServicio: widget.actividad.nombre,
+                                nombreServicio: totalSesiones > 1
+                                    ? '${widget.actividad.nombre} ($totalSesiones sesiones)'
+                                    : widget.actividad.nombre,
                                 fechaProgramada: _fechaProgramada,
                                 direccion: estadoActual.direccionCompleta,
                                 metodoPago:
@@ -597,9 +903,14 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                       borderRadius: BorderRadius.circular(30),
                     ),
                   ),
-                  child: const Text(
-                    'Confirmar y solicitar',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  child: Text(
+                    totalSesiones > 1
+                        ? 'Confirmar $totalSesiones sesiones'
+                        : 'Confirmar y solicitar',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
         ),
@@ -607,7 +918,104 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     );
   }
 
-  Widget _buildBloqueCotizacion(CitasState citasState) {
+  Widget _buildCampoDinamico(CampoActividad campo) {
+    final titulo = campo.requerido ? '${campo.etiqueta} *' : campo.etiqueta;
+    final decoracion = InputDecoration(
+      labelText: titulo,
+      helperText: campo.esDatoSensible
+          ? 'Dato protegido bajo Ley 1581 / Habeas Data'
+          : null,
+      filled: true,
+      fillColor: Colors.grey[100],
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+    );
+
+    Widget control;
+    switch (campo.tipoDato) {
+      case 'BOOLEANO':
+        final activo = (_valoresCampos[campo.id] ?? 'false') == 'true';
+        control = SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          tileColor: Colors.grey[100],
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          title: Text(titulo, style: const TextStyle(fontSize: 14)),
+          subtitle: campo.esDatoSensible
+              ? const Text(
+                  'Dato protegido Ley 1581',
+                  style: TextStyle(fontSize: 11),
+                )
+              : null,
+          value: activo,
+          onChanged: (v) {
+            setState(() => _valoresCampos[campo.id] = v ? 'true' : 'false');
+          },
+        );
+        break;
+
+      case 'SELECCION':
+        final opciones = campo.opciones;
+        final actual = _valoresCampos[campo.id];
+        control = DropdownButtonFormField<String>(
+          initialValue: opciones.contains(actual) ? actual : null,
+          decoration: decoracion,
+          items: opciones
+              .map((op) => DropdownMenuItem(value: op, child: Text(op)))
+              .toList(),
+          onChanged: (v) {
+            setState(() => _valoresCampos[campo.id] = v ?? '');
+          },
+        );
+        break;
+
+      case 'FECHA':
+        final valorFecha = _valoresCampos[campo.id] ?? '';
+        control = InkWell(
+          onTap: () => _seleccionarFechaCampo(campo),
+          borderRadius: BorderRadius.circular(14),
+          child: InputDecorator(
+            decoration: decoracion,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  valorFecha.isEmpty ? 'Seleccionar fecha' : valorFecha,
+                  style: TextStyle(
+                    color: valorFecha.isEmpty ? Colors.grey[600] : Colors.black,
+                  ),
+                ),
+                const Icon(Icons.calendar_today_outlined, size: 18),
+              ],
+            ),
+          ),
+        );
+        break;
+
+      case 'NUMERO':
+        control = TextField(
+          controller: _controllerParaCampo(campo.id),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: decoracion,
+        );
+        break;
+
+      default:
+        control = TextField(
+          controller: _controllerParaCampo(campo.id),
+          maxLines: 2,
+          minLines: 1,
+          decoration: decoracion,
+        );
+    }
+
+    return Padding(padding: const EdgeInsets.only(bottom: 12), child: control);
+  }
+
+  Widget _buildBloqueCotizacion(CitasState citasState, int totalSesiones) {
     if (citasState.isCotizando) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
@@ -674,10 +1082,19 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         ),
         const Divider(height: 24),
         _buildFilaPrecio(
-          'Total oficial (${cotizacion.moneda})',
+          totalSesiones > 1
+              ? 'Valor por sesión (${cotizacion.moneda})'
+              : 'Total oficial (${cotizacion.moneda})',
           CurrencyFormatter.format(cotizacion.precioTotal),
           isTotal: true,
         ),
+        if (totalSesiones > 1) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Cada una de las $totalSesiones sesiones se cobra de forma independiente (cita por cita).',
+            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+          ),
+        ],
       ],
     );
   }
