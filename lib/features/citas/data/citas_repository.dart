@@ -152,6 +152,8 @@ class CitaCliente {
   final int montoPenalizacion;
   final int montoReembolso;
   final bool yaCalificadaPorUsuario;
+  final bool pagoConfirmado;
+  final DateTime? fechaPagoConfirmadoUtc;
 
   const CitaCliente({
     required this.citaId,
@@ -179,6 +181,8 @@ class CitaCliente {
     this.montoPenalizacion = 0,
     this.montoReembolso = 0,
     this.yaCalificadaPorUsuario = false,
+    this.pagoConfirmado = false,
+    this.fechaPagoConfirmadoUtc,
   });
 
   bool get esCancelable => estado == 'Pendiente' || estado == 'Asignada';
@@ -261,6 +265,54 @@ class CitaCliente {
           json['yaCalificadaPorUsuario'] ??
           json['YaCalificadaPorUsuario'] ??
           false,
+      pagoConfirmado: json['pagoConfirmado'] ?? json['PagoConfirmado'] ?? false,
+      fechaPagoConfirmadoUtc: parseOpcional(
+        'fechaPagoConfirmadoUtc',
+        'FechaPagoConfirmadoUtc',
+      ),
+    );
+  }
+}
+
+/// Respuesta oficial devuelta por POST /api/Pagos/citas/{citaId}/checkout.
+///
+/// Contexto: App Cliente - Inicio de pago 100 % anticipado vía MercadoPago.
+/// Reglas UI/Negocio: El monto y urlCheckout provienen exclusivamente del servidor.
+class RespuestaCheckout {
+  final int pagoId;
+  final int citaId;
+  final String proveedor;
+  final String estado;
+  final int monto;
+  final String moneda;
+  final String? urlCheckout;
+  final bool yaPagado;
+  final String mensaje;
+
+  const RespuestaCheckout({
+    required this.pagoId,
+    required this.citaId,
+    required this.proveedor,
+    required this.estado,
+    required this.monto,
+    required this.moneda,
+    this.urlCheckout,
+    required this.yaPagado,
+    required this.mensaje,
+  });
+
+  factory RespuestaCheckout.fromJson(Map<String, dynamic> json) {
+    return RespuestaCheckout(
+      pagoId: ((json['pagoId'] ?? json['PagoId'] ?? 0) as num).toInt(),
+      citaId: ((json['citaId'] ?? json['CitaId'] ?? 0) as num).toInt(),
+      proveedor: (json['proveedor'] ?? json['Proveedor'] ?? 'MERCADOPAGO')
+          .toString(),
+      estado: (json['estado'] ?? json['Estado'] ?? 'Pendiente').toString(),
+      monto: ((json['monto'] ?? json['Monto'] ?? 0) as num).toInt(),
+      moneda: (json['moneda'] ?? json['Moneda'] ?? 'COP').toString(),
+      urlCheckout: (json['urlCheckout'] ?? json['UrlCheckout'])?.toString(),
+      yaPagado: json['yaPagado'] ?? json['YaPagado'] ?? false,
+      mensaje: (json['mensaje'] ?? json['Mensaje'] ?? '').toString(),
     );
   }
 }
@@ -422,6 +474,18 @@ class CitasRepository {
           .toInt();
     } on DioException catch (e) {
       throw Exception(_extraerError(e, 'No se pudo cancelar la cita'));
+    }
+  }
+
+  /// POST /api/Pagos/citas/{citaId}/checkout (genera o recupera Checkout Pro MercadoPago).
+  Future<RespuestaCheckout> crearCheckoutCita(int citaId) async {
+    try {
+      final response = await _dio.post('/Pagos/citas/$citaId/checkout');
+      return RespuestaCheckout.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw Exception(
+        _extraerError(e, 'No se pudo generar el enlace de pago'),
+      );
     }
   }
 

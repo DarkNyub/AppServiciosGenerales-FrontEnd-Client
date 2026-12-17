@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/utils/currency_formatter.dart';
 import '../data/citas_repository.dart';
+
+
 
 /// Argumentos estructurados para pasar el resumen de la solicitud a la pantalla de seguimiento.
 class BuscandoOperadorArgs {
@@ -51,6 +55,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
   bool _cancelando = false;
   bool _calificando = false;
   bool _reconciliacionDisparada = false;
+  bool _abriendoPago = false;
 
   @override
   void initState() {
@@ -136,6 +141,65 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     } finally {
       if (mounted) {
         setState(() => _confirmandoLlegada = false);
+      }
+    }
+  }
+
+  Future<void> _iniciarPagoMercadoPago() async {
+    final id = widget.args.citaId;
+    if (id == null) return;
+
+    setState(() => _abriendoPago = true);
+    try {
+      final checkout = await ref
+          .read(citasRepositoryProvider)
+          .crearCheckoutCita(id);
+      if (!mounted) return;
+
+      if (checkout.yaPagado) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(checkout.mensaje),
+            backgroundColor: Colors.green[700],
+          ),
+        );
+        await _consultarEstadoActual();
+        return;
+      }
+
+      final url = checkout.urlCheckout;
+      if (url == null || url.isEmpty) {
+        throw Exception('El servidor no devolvió una URL de pago válida.');
+      }
+
+      final uri = Uri.parse(url);
+      final abierto = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!abierto && mounted) {
+        await Clipboard.setData(ClipboardData(text: url));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo abrir el navegador. Enlace de pago copiado al portapapeles.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _abriendoPago = false);
       }
     }
   }
@@ -635,6 +699,102 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                           ],
                         ),
                       ),
+                    ],
+                    // 3B. ESTADO DE PAGO ANTICIPADO / CHECKOUT MERCADOPAGO
+                    if (widget.args.citaId != null &&
+                        estado != 'Cancelada' &&
+                        estado != 'Finalizada') ...[
+                      if (_citaActual?.pagoConfirmado ?? false)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          margin: const EdgeInsets.only(bottom: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.verified_rounded,
+                                color: Colors.green[700],
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text(
+                                  'Pago 100 % confirmado por la pasarela.',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          margin: const EdgeInsets.only(bottom: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: Colors.blue.shade200),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.credit_card_rounded,
+                                    color: Colors.blue,
+                                    size: 22,
+                                  ),
+                                  SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Pago pendiente de confirmación',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14.5,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Completa el pago seguro de ${CurrencyFormatter.format(totalMostrar)} para confirmar tu servicio.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.grey[700],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed: _abriendoPago
+                                    ? null
+                                    : _iniciarPagoMercadoPago,
+                                icon: _abriendoPago
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.lock_outline_rounded),
+                                label: const Text('Pagar ahora'),
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
 
                     // 4. TARJETA DE OPERADOR ASIGNADO O MENSAJE DE ESTADO
