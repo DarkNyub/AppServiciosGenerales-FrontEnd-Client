@@ -26,10 +26,10 @@ class BuscandoOperadorArgs {
   });
 }
 
-/// Pantalla de seguimiento en vivo del estado de una Cita y asignación del prestador.
+/// Pantalla de seguimiento en vivo del ciclo de vida de una Cita, confirmación de llegada UTC y calificación.
 ///
 /// Contexto: App Cliente - Monitoreo tras solicitar un servicio o al abrirlo desde Actividad.
-/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id} y detiene el sondeo al cerrar o finalizar.
+/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id}, sincroniza ventana UTC con el servidor y delega calificación.
 class BuscandoOperadorScreen extends ConsumerStatefulWidget {
   final BuscandoOperadorArgs args;
 
@@ -44,9 +44,13 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _radarCtrl;
   Timer? _pollingTimer;
+  Timer? _tickTimer;
   CitaCliente? _citaActual;
   bool _consultando = false;
+  bool _confirmandoLlegada = false;
   bool _cancelando = false;
+  bool _calificando = false;
+  bool _reconciliacionDisparada = false;
 
   @override
   void initState() {
@@ -55,6 +59,12 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat();
+
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _citaActual?.estado == 'EnSitio') {
+        setState(() {});
+      }
+    });
 
     if (widget.args.citaId != null) {
       Future.microtask(_consultarEstadoActual);
@@ -68,6 +78,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
   @override
   void dispose() {
     _pollingTimer?.cancel();
+    _tickTimer?.cancel();
     _radarCtrl.dispose();
     super.dispose();
   }
@@ -95,6 +106,129 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     } catch (_) {
       if (mounted) {
         setState(() => _consultando = false);
+      }
+    }
+  }
+
+  Future<void> _confirmarLlegada() async {
+    final id = widget.args.citaId;
+    if (id == null) return;
+
+    setState(() => _confirmandoLlegada = true);
+    try {
+      final mensaje = await ref
+          .read(citasRepositoryProvider)
+          .confirmarLlegada(id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensaje), backgroundColor: Colors.green[700]),
+      );
+      await _consultarEstadoActual();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: Colors.red,
+        ),
+      );
+      await _consultarEstadoActual();
+    } finally {
+      if (mounted) {
+        setState(() => _confirmandoLlegada = false);
+      }
+    }
+  }
+
+  Future<void> _abrirDialogoCalificacion() async {
+    final id = widget.args.citaId;
+    if (id == null) return;
+
+    int puntaje = 5;
+    final comentarioCtrl = TextEditingController();
+
+    final enviado = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('Calificar el servicio'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('¿Cómo calificas la atención del prestador?'),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(5, (i) {
+                  final estrella = i + 1;
+                  return IconButton(
+                    icon: Icon(
+                      estrella <= puntaje
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      color: Colors.amber,
+                      size: 32,
+                    ),
+                    onPressed: () => setModalState(() => puntaje = estrella),
+                  );
+                }),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: comentarioCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  hintText: 'Cuéntanos tu experiencia (opcional)...',
+                  filled: true,
+                  fillColor: Colors.grey[100],
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Ahora no'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Enviar calificación'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final comentario = comentarioCtrl.text.trim();
+    comentarioCtrl.dispose();
+
+    if (enviado != true || !mounted) return;
+
+    setState(() => _calificando = true);
+    try {
+      final mensaje = await ref
+          .read(citasRepositoryProvider)
+          .calificarCita(citaId: id, puntaje: puntaje, comentario: comentario);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensaje), backgroundColor: Colors.green[700]),
+      );
+      await _consultarEstadoActual();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _calificando = false);
       }
     }
   }
@@ -155,6 +289,13 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     return '$dia/$mes/${local.year} • $hora:$min';
   }
 
+  String _formatearCuentaRegresiva(Duration restante) {
+    if (restante.isNegative) return '00:00';
+    final min = restante.inMinutes.toString().padLeft(2, '0');
+    final seg = (restante.inSeconds % 60).toString().padLeft(2, '0');
+    return '$min:$seg';
+  }
+
   ({String etiqueta, String descripcion, Color color, IconData icono})
   _infoVisualPorEstado(String estado) {
     switch (estado) {
@@ -173,10 +314,24 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
           color: Colors.deepOrange,
           icono: Icons.directions_run_rounded,
         );
+      case 'EnSitio':
+        return (
+          etiqueta: 'Operador en el sitio',
+          descripcion: 'Tu prestador reportó su llegada. Confirma antes de que venza el tiempo para iniciar el servicio.',
+          color: Colors.amber.shade800,
+          icono: Icons.where_to_vote_rounded,
+        );
+      case 'EnCurso':
+        return (
+          etiqueta: 'Servicio en curso',
+          descripcion: 'Llegada confirmada. Tu servicio se está prestando en este momento.',
+          color: Colors.teal,
+          icono: Icons.medical_services_rounded,
+        );
       case 'Finalizada':
         return (
           etiqueta: 'Servicio finalizado',
-          descripcion: 'El servicio fue completado satisfactoriamente.',
+          descripcion: 'El servicio fue completado satisfactoriamente. ¡Gracias por confiar en nosotros!',
           color: Colors.green,
           icono: Icons.check_circle_rounded,
         );
@@ -209,6 +364,18 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     final direccionMostrar =
         _citaActual?.direccionServicio ?? widget.args.direccion;
     final pagoMostrar = _citaActual?.medioPagoNombre ?? widget.args.metodoPago;
+
+    // Si venció la ventana UTC en EnSitio, consulta al servidor para reflejar la cancelación automática
+    final limiteUtc = _citaActual?.fechaLimiteConfirmacionUtc;
+    if (estado == 'EnSitio' && limiteUtc != null) {
+      final restante = limiteUtc.difference(DateTime.now().toUtc());
+      if (restante.isNegative && !_reconciliacionDisparada) {
+        _reconciliacionDisparada = true;
+        Future.microtask(_consultarEstadoActual);
+      }
+    } else {
+      _reconciliacionDisparada = false;
+    }
 
     return Scaffold(
       backgroundColor: Colors.grey[50],
@@ -262,7 +429,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
             children: [
               // 1. ZONA DE RADAR / ESTADO EN VIVO
               Container(
-                height: 220,
+                height: 210,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: Colors.blueGrey[50],
@@ -366,7 +533,111 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 2. TARJETA DE OPERADOR ASIGNADO (si ya aceptó) O MENSAJE DE ESTADO
+                    // 2. BANNER URGENTE DE CONFIRMACIÓN DE LLEGADA (VENTANA UTC)
+                    if (estado == 'EnSitio' && limiteUtc != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(18),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.amber.shade400,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.timer_outlined,
+                                  color: Colors.amber[900],
+                                  size: 26,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Tiempo para confirmar: ${_formatearCuentaRegresiva(limiteUtc.difference(DateTime.now().toUtc()))}',
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.amber[900],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Tu prestador ya está en el sitio. Confirma su llegada para iniciar el servicio; si el tiempo vence, se cancelará con retención según política.',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton.icon(
+                              onPressed: _confirmandoLlegada
+                                  ? null
+                                  : _confirmarLlegada,
+                              icon: _confirmandoLlegada
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.check_circle_outline),
+                              label: const Text('Confirmar llegada ahora'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.green[700],
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 3. DETALLE DE PENALIZACIÓN / REEMBOLSO SI VENCIÓ LA VENTANA
+                    if (estado == 'Cancelada' &&
+                        _citaActual?.motivoCancelacion ==
+                            'NO_CONFIRMACION_LLEGADA') ...[
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.red.shade200),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Cancelada por vencimiento de confirmación',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.red,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Retención aplicada: ${CurrencyFormatter.format(_citaActual!.montoPenalizacion)}\nReembolso correspondiente: ${CurrencyFormatter.format(_citaActual!.montoReembolso)}',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 4. TARJETA DE OPERADOR ASIGNADO O MENSAJE DE ESTADO
                     Container(
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
@@ -447,7 +718,32 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                     ),
                     const SizedBox(height: 16),
 
-                    // 3. RESUMEN DE LA SOLICITUD
+                    // 5. CONFIRMACIÓN DE CALIFICACIÓN SI YA FUE ENVIADA
+                    if (estado == 'Finalizada' &&
+                        (_citaActual?.yaCalificadaPorUsuario ?? false)) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.green.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.star_rounded, color: Colors.green[700]),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                '¡Gracias! Ya registraste tu calificación para este servicio.',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 6. RESUMEN DE LA SOLICITUD
                     Container(
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
@@ -532,6 +828,24 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (estado == 'Finalizada' &&
+                  widget.args.citaId != null &&
+                  !(_citaActual?.yaCalificadaPorUsuario ?? true)) ...[
+                FilledButton.icon(
+                  onPressed: _calificando ? null : _abrirDialogoCalificacion,
+                  icon: const Icon(Icons.star_outline_rounded),
+                  label: Text(
+                    _calificando ? 'Enviando...' : 'Calificar al prestador',
+                  ),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(30),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (esCancelable && widget.args.citaId != null) ...[
                 TextButton(
                   onPressed: _cancelando ? null : _cancelarSolicitud,

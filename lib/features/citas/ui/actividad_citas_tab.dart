@@ -145,6 +145,10 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
         return Colors.blue;
       case 'EnCamino':
         return Colors.deepOrange;
+      case 'EnSitio':
+        return Colors.amber.shade800;
+      case 'EnCurso':
+        return Colors.teal;
       case 'Finalizada':
         return Colors.green;
       case 'Cancelada':
@@ -349,6 +353,29 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
                                     fontSize: 13,
                                     color: Colors.blue[800],
                                     fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                              if (cita.estado == 'EnSitio') ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  '¡Prestador en sitio! Toca aquí para confirmar llegada.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: Colors.amber[900],
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                              if (cita.estado == 'Finalizada' &&
+                                  !cita.yaCalificadaPorUsuario) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Pendiente por calificar • Toca para opinar',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: Colors.green[800],
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ],

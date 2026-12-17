@@ -104,8 +104,7 @@ class RespuestaCita {
   });
 
   factory RespuestaCita.fromJson(Map<String, dynamic> json) {
-    final rawIds =
-        (json['citasCreadasIds'] ?? json['CitasCreadasIds']) as List?;
+    final rawIds = (json['citasCreadasIds'] ?? json['CitasCreadasIds']) as List?;
     final ids = rawIds == null
         ? const <int>[]
         : rawIds.map((e) => (e as num).toInt()).toList();
@@ -118,8 +117,7 @@ class RespuestaCita {
           json['grupoRecurrenciaId'] ?? json['GrupoRecurrenciaId'],
       citasCreadasIds: ids,
       cantidadCitas:
-          ((json['cantidadCitas'] ?? json['CantidadCitas'] ?? 1) as num)
-              .toInt(),
+          ((json['cantidadCitas'] ?? json['CantidadCitas'] ?? 1) as num).toInt(),
     );
   }
 }
@@ -127,7 +125,7 @@ class RespuestaCita {
 /// Resumen operativo en vivo de una Cita perteneciente al cliente autenticado.
 ///
 /// Contexto: App Cliente - Seguimiento en BuscandoOperadorScreen y pestaña Actividad.
-/// Reglas UI/Negocio: Estado y datos del operador provienen directamente del Backend (.NET 10).
+/// Reglas UI/Negocio: Estado, ventana UTC, penalización/reembolso y operador provienen exclusivamente del Backend.
 class CitaCliente {
   final int citaId;
   final int estadoId;
@@ -145,6 +143,15 @@ class CitaCliente {
   final int? operadorId;
   final String? operadorNombre;
   final String? operadorTelefono;
+  final DateTime? fechaLlegadaOperadorUtc;
+  final DateTime? fechaLimiteConfirmacionUtc;
+  final DateTime? fechaConfirmacionClienteUtc;
+  final DateTime? fechaFinalizacionUtc;
+  final bool tieneDiscrepanciaHorario;
+  final String? motivoCancelacion;
+  final int montoPenalizacion;
+  final int montoReembolso;
+  final bool yaCalificadaPorUsuario;
 
   const CitaCliente({
     required this.citaId,
@@ -163,11 +170,25 @@ class CitaCliente {
     this.operadorId,
     this.operadorNombre,
     this.operadorTelefono,
+    this.fechaLlegadaOperadorUtc,
+    this.fechaLimiteConfirmacionUtc,
+    this.fechaConfirmacionClienteUtc,
+    this.fechaFinalizacionUtc,
+    this.tieneDiscrepanciaHorario = false,
+    this.motivoCancelacion,
+    this.montoPenalizacion = 0,
+    this.montoReembolso = 0,
+    this.yaCalificadaPorUsuario = false,
   });
 
   bool get esCancelable => estado == 'Pendiente' || estado == 'Asignada';
 
   factory CitaCliente.fromJson(Map<String, dynamic> json) {
+    DateTime? parseOpcional(String camel, String pascal) {
+      final raw = json[camel] ?? json[pascal];
+      return raw != null ? DateTime.tryParse(raw.toString()) : null;
+    }
+
     final solicitudRaw =
         (json['fechaSolicitudUtc'] ?? json['FechaSolicitudUtc'] ?? '')
             .toString();
@@ -202,11 +223,44 @@ class CitaCliente {
       indiceRecurrencia:
           ((json['indiceRecurrencia'] ?? json['IndiceRecurrencia']) as num?)
               ?.toInt(),
-      operadorId: ((json['operadorId'] ?? json['OperadorId']) as num?)?.toInt(),
+      operadorId:
+          ((json['operadorId'] ?? json['OperadorId']) as num?)?.toInt(),
       operadorNombre: (json['operadorNombre'] ?? json['OperadorNombre'])
           ?.toString(),
       operadorTelefono: (json['operadorTelefono'] ?? json['OperadorTelefono'])
           ?.toString(),
+      fechaLlegadaOperadorUtc: parseOpcional(
+        'fechaLlegadaOperadorUtc',
+        'FechaLlegadaOperadorUtc',
+      ),
+      fechaLimiteConfirmacionUtc: parseOpcional(
+        'fechaLimiteConfirmacionUtc',
+        'FechaLimiteConfirmacionUtc',
+      ),
+      fechaConfirmacionClienteUtc: parseOpcional(
+        'fechaConfirmacionClienteUtc',
+        'FechaConfirmacionClienteUtc',
+      ),
+      fechaFinalizacionUtc: parseOpcional(
+        'fechaFinalizacionUtc',
+        'FechaFinalizacionUtc',
+      ),
+      tieneDiscrepanciaHorario:
+          json['tieneDiscrepanciaHorario'] ??
+          json['TieneDiscrepanciaHorario'] ??
+          false,
+      motivoCancelacion:
+          (json['motivoCancelacion'] ?? json['MotivoCancelacion'])?.toString(),
+      montoPenalizacion:
+          ((json['montoPenalizacion'] ?? json['MontoPenalizacion'] ?? 0) as num)
+              .toInt(),
+      montoReembolso:
+          ((json['montoReembolso'] ?? json['MontoReembolso'] ?? 0) as num)
+              .toInt(),
+      yaCalificadaPorUsuario:
+          json['yaCalificadaPorUsuario'] ??
+          json['YaCalificadaPorUsuario'] ??
+          false,
     );
   }
 }
@@ -215,10 +269,10 @@ final citasRepositoryProvider = Provider<CitasRepository>((ref) {
   return CitasRepository(ref.read(dioProvider));
 });
 
-/// Repositorio encargado de cotizar, solicitar, consultar y cancelar Citas contra el Backend Central.
+/// Repositorio encargado de cotizar, solicitar, consultar, confirmar llegada, cancelar y calificar Citas.
 ///
-/// Contexto: App Cliente - Cotización, creación (única o recurrente), seguimiento y cancelación de Citas.
-/// Reglas UI/Negocio: Nunca envía montos; consulta estados en vivo y delega reglas 100 % al servidor.
+/// Contexto: App Cliente - Ciclo completo de gestión de Citas.
+/// Reglas UI/Negocio: Delega cálculo financiero, tiempos UTC, penalizaciones y calificaciones al servidor.
 class CitasRepository {
   final Dio _dio;
 
@@ -242,12 +296,7 @@ class CitasRepository {
 
       return CotizacionCita.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
-      final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ??
-                e.response?.data['Mensaje'] ??
-                'No se pudo obtener la cotización')
-          : 'Error de conexión al cotizar el servicio';
-      throw Exception(mensajeError);
+      throw Exception(_extraerError(e, 'No se pudo obtener la cotización'));
     }
   }
 
@@ -280,9 +329,7 @@ class CitasRepository {
           'medioPagoId': medioPagoId,
           'ciudadId': ciudadId,
           if (respuestasCampos != null && respuestasCampos.isNotEmpty)
-            'respuestasCampos': respuestasCampos
-                .map((r) => r.toJson())
-                .toList(),
+            'respuestasCampos': respuestasCampos.map((r) => r.toJson()).toList(),
           'aceptaTratamientoDatosSensibles': aceptaTratamientoDatosSensibles,
           if (fechasAdicionales != null && fechasAdicionales.isNotEmpty)
             'fechasAdicionales': fechasAdicionales
@@ -293,12 +340,7 @@ class CitasRepository {
 
       return RespuestaCita.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
-      final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ??
-                e.response?.data['Mensaje'] ??
-                'No se pudo procesar la solicitud')
-          : 'Error de conexión al solicitar el servicio';
-      throw Exception(mensajeError);
+      throw Exception(_extraerError(e, 'No se pudo procesar la solicitud'));
     }
   }
 
@@ -310,12 +352,7 @@ class CitasRepository {
           .map((e) => CitaCliente.fromJson(e as Map<String, dynamic>))
           .toList();
     } on DioException catch (e) {
-      final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ??
-                e.response?.data['Mensaje'] ??
-                'No se pudieron cargar tus servicios')
-          : 'Error de conexión al consultar tus servicios';
-      throw Exception(mensajeError);
+      throw Exception(_extraerError(e, 'No se pudieron cargar tus servicios'));
     }
   }
 
@@ -325,12 +362,47 @@ class CitasRepository {
       final response = await _dio.get('/Citas/$citaId');
       return CitaCliente.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
-      final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ??
-                e.response?.data['Mensaje'] ??
-                'No se pudo consultar el estado de la cita')
-          : 'Error de conexión al consultar la cita';
-      throw Exception(mensajeError);
+      throw Exception(
+        _extraerError(e, 'No se pudo consultar el estado de la cita'),
+      );
+    }
+  }
+
+  /// PUT /api/Citas/{id}/confirmar-llegada (valida ventana UTC en servidor).
+  Future<String> confirmarLlegada(int citaId) async {
+    try {
+      final response = await _dio.put('/Citas/$citaId/confirmar-llegada');
+      final data = response.data as Map<String, dynamic>;
+      return (data['mensaje'] ?? data['Mensaje'] ?? 'Llegada confirmada')
+          .toString();
+    } on DioException catch (e) {
+      throw Exception(
+        _extraerError(e, 'No se pudo confirmar la llegada del prestador'),
+      );
+    }
+  }
+
+  /// POST /api/Citas/{id}/calificar (calificación bidireccional al prestador).
+  Future<String> calificarCita({
+    required int citaId,
+    required int puntaje,
+    String? comentario,
+  }) async {
+    try {
+      final comentarioLimpio = comentario?.trim();
+      final response = await _dio.post(
+        '/Citas/$citaId/calificar',
+        data: {
+          'puntaje': puntaje,
+          if (comentarioLimpio != null && comentarioLimpio.isNotEmpty)
+            'comentario': comentarioLimpio,
+        },
+      );
+      final data = response.data as Map<String, dynamic>;
+      return (data['mensaje'] ?? data['Mensaje'] ?? 'Calificación registrada')
+          .toString();
+    } on DioException catch (e) {
+      throw Exception(_extraerError(e, 'No se pudo registrar la calificación'));
     }
   }
 
@@ -349,12 +421,17 @@ class CitasRepository {
               as num)
           .toInt();
     } on DioException catch (e) {
-      final mensajeError = e.response?.data is Map
-          ? (e.response?.data['mensaje'] ??
-                e.response?.data['Mensaje'] ??
-                'No se pudo cancelar la cita')
-          : 'Error de conexión al cancelar la cita';
-      throw Exception(mensajeError);
+      throw Exception(_extraerError(e, 'No se pudo cancelar la cita'));
     }
+  }
+
+  String _extraerError(DioException e, String fallback) {
+    if (e.response?.data is Map) {
+      return (e.response?.data['mensaje'] ??
+              e.response?.data['Mensaje'] ??
+              fallback)
+          .toString();
+    }
+    return fallback;
   }
 }
