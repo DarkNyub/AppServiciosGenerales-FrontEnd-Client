@@ -70,13 +70,14 @@ class AuthNotifier extends Notifier<AuthState> {
     );
   }
 
+  /// Registra un nuevo cliente y actualiza el estado global de sesión autenticada.
   Future<bool> registrarCliente({
     required String nombreCompleto,
     required String email,
     required String password,
     required String telefono,
   }) async {
-    state = AuthState(isLoading: true);
+    state = state.copyWith(isLoading: true, clearError: true);
     try {
       final repository = ref.read(authRepositoryProvider);
       final success = await repository.registrarCliente(
@@ -86,10 +87,13 @@ class AuthNotifier extends Notifier<AuthState> {
         telefono: telefono,
       );
 
-      state = AuthState(isLoading: false);
+      state = state.copyWith(
+        isLoading: false,
+        status: success ? AuthStatus.authenticated : AuthStatus.unauthenticated,
+      );
       return success;
     } catch (e) {
-      state = AuthState(
+      state = state.copyWith(
         isLoading: false,
         error: e.toString().replaceAll('Exception: ', ''),
       );
