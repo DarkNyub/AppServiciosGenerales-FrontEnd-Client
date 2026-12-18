@@ -65,6 +65,9 @@ class AuthRepository {
       final newToken = response.data['token'];
       if (newToken != null) {
         await _tokenStorage.saveToken(newToken);
+        if (_ultimoTokenFcm != null) {
+          await registrarDispositivoFcm(_ultimoTokenFcm!);
+        }
         return true;
       }
       return false;

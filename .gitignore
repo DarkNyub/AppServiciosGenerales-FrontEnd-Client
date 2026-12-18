@@ -54,3 +54,10 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+
+# Configuración local de Firebase (regenerar con flutterfire configure)
+lib/firebase_options.dart
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist
+*firebase-adminsdk*.json
