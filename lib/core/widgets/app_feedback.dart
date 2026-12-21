@@ -14,16 +14,29 @@ class AppFeedback {
   static OverlayEntry? _entradaActiva;
   static Timer? _timerCierre;
 
-  static void exito(BuildContext context, String mensaje) {
-    mostrar(context: context, mensaje: mensaje, tipo: TipoFeedback.exito);
-  }
-
-  static void error(BuildContext context, String mensaje) {
+  static void error(
+    BuildContext context,
+    String mensaje, {
+    Duration duracion = const Duration(seconds: 5),
+  }) {
     mostrar(
       context: context,
       mensaje: mensaje,
       tipo: TipoFeedback.error,
-      duracion: const Duration(seconds: 5),
+      duracion: duracion,
+    );
+  }
+
+  static void exito(
+    BuildContext context,
+    String mensaje, {
+    Duration duracion = const Duration(seconds: 3),
+  }) {
+    mostrar(
+      context: context,
+      mensaje: mensaje,
+      tipo: TipoFeedback.exito,
+      duracion: duracion,
     );
   }
 
@@ -32,6 +45,7 @@ class AppFeedback {
     String mensaje, {
     String? accionLabel,
     VoidCallback? onAccion,
+    Duration duracion = const Duration(seconds: 4),
   }) {
     mostrar(
       context: context,
@@ -39,6 +53,7 @@ class AppFeedback {
       tipo: TipoFeedback.info,
       accionLabel: accionLabel,
       onAccion: onAccion,
+      duracion: duracion,
     );
   }
 
@@ -79,8 +94,11 @@ class AppFeedback {
   static void cerrarActual() {
     _timerCierre?.cancel();
     _timerCierre = null;
-    _entradaActiva?.remove();
+    final entrada = _entradaActiva;
     _entradaActiva = null;
+    if (entrada != null && entrada.mounted) {
+      entrada.remove();
+    }
   }
 }
 
@@ -105,6 +123,7 @@ class _TopToastOverlay extends StatefulWidget {
 
 class _TopToastOverlayState extends State<_TopToastOverlay>
     with SingleTickerProviderStateMixin {
+  final Key _dismissKey = UniqueKey();
   late final AnimationController _ctrl;
   late final Animation<Offset> _slide;
 
@@ -147,7 +166,7 @@ class _TopToastOverlayState extends State<_TopToastOverlay>
       child: SlideTransition(
         position: _slide,
         child: Dismissible(
-          key: UniqueKey(),
+          key: _dismissKey,
           direction: DismissDirection.horizontal,
           onDismissed: (_) => widget.onDismiss(),
           child: Material(

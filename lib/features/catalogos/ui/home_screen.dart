@@ -12,7 +12,7 @@ import '../providers/catalogos_provider.dart';
 /// Pantalla principal con navegación entre Explorar servicios, Actividad en vivo y Mi cuenta.
 ///
 /// Contexto: App Cliente - Inicio de navegación y seguimiento de servicios.
-/// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y refleja ciudades y citas activas desde BD.
+/// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y usa avisos superiores `AppFeedback`.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
