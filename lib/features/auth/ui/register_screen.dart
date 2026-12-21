@@ -1,14 +1,18 @@
-import 'package:app_cliente/features/auth/providers/auth_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../providers/auth_provider.dart';
-import '../../catalogos/data/catalogos_repository.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/custom_back_button.dart';
+import '../../catalogos/data/catalogos_repository.dart';
+import '../providers/auth_provider.dart';
+import '../providers/auth_state.dart';
 
+/// Pantalla de registro rápido de cliente con soporte de continuidad hacia una actividad pendiente.
+///
+/// Contexto: App Cliente - Alta de nuevo cliente desde Mi cuenta o desde selección de servicio.
+/// Reglas UI/Negocio: Si existe `actividadPendiente`, la reenvía al cambiar a `/login` o redirige a `/solicitar-cita` tras el registro.
 class RegisterScreen extends ConsumerStatefulWidget {
-  // Si viene desde una actividad, la guardamos para continuar tras el registro
   final Actividad? actividadPendiente;
 
   const RegisterScreen({super.key, this.actividadPendiente});
@@ -54,12 +58,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
 
-    // Tipamos <AuthState> para evitar advertencias de null-safety
     ref.listen<AuthState>(authProvider, (previous, next) {
-      if (next.error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(next.error!), backgroundColor: Colors.red),
-        );
+      if (next.error != null && next.error != previous?.error) {
+        AppFeedback.error(context, next.error!);
       }
     });
 
@@ -168,8 +169,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
                             if (success && context.mounted) {
                               if (widget.actividadPendiente != null) {
-                                // Continúa directo a solicitar el servicio elegido
-                                context.go(
+                                context.pushReplacement(
                                   '/solicitar-cita',
                                   extra: widget.actividadPendiente,
                                 );
@@ -192,7 +192,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       ),
                 const SizedBox(height: 16),
                 TextButton(
-                  onPressed: () => context.push('/login'),
+                  onPressed: () => context.pushReplacement(
+                    '/login',
+                    extra: widget.actividadPendiente,
+                  ),
                   child: const Text('¿Ya tienes cuenta? Inicia sesión aquí'),
                 ),
               ],

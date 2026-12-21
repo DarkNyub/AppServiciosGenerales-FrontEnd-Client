@@ -3,17 +3,30 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../catalogos/data/catalogos_repository.dart';
 import '../data/citas_repository.dart';
+import '../data/geocoding_service.dart';
 
-/// Estado inmutable del flujo de Cotización, Dirección y Solicitud de Cita.
+/// Estado inmutable del flujo de Cotización, Mapa/Dirección y Solicitud de Cita.
+///
+/// Contexto: App Cliente - Separa coordenadas del punto del servicio vs GPS real del solicitante (antifraude).
+/// Reglas UI/Negocio: Expone `direccionSugeridaMapa` y `zonaLocalidad` legibles, evitando coordenadas crudas en UI.
 class CitasState {
   final bool isLoading;
   final bool isFetchingLocation;
+  final bool isResolvingAddress;
   final bool isCotizando;
+
+  // --- COORDENADAS DEL DESTINO DEL SERVICIO (SELECCIONADAS EN MAPA / BUSCADOR) ---
   final double? latitud;
   final double? longitud;
 
+  // --- COORDENADAS GPS REALES AL SOLICITAR (AUDITORÍA ANTIFRAUDE) ---
+  final double? latitudSolicitud;
+  final double? longitudSolicitud;
+
   // --- DATOS ESTRUCTURADOS DE LA DIRECCIÓN ---
   final String direccionPrincipal;
+  final String zonaLocalidad;
+  final String direccionSugeridaMapa;
   final String tipoEdificio;
   final String otrosDetalles;
   final String etiquetaUbicacion;
@@ -31,10 +44,15 @@ class CitasState {
   CitasState({
     this.isLoading = false,
     this.isFetchingLocation = false,
+    this.isResolvingAddress = false,
     this.isCotizando = false,
     this.latitud,
     this.longitud,
+    this.latitudSolicitud,
+    this.longitudSolicitud,
     this.direccionPrincipal = '',
+    this.zonaLocalidad = '',
+    this.direccionSugeridaMapa = '',
     this.tipoEdificio = '',
     this.otrosDetalles = '',
     this.etiquetaUbicacion = '',
@@ -52,6 +70,7 @@ class CitasState {
   String get direccionCompleta {
     final partes = <String>[
       if (direccionPrincipal.trim().isNotEmpty) direccionPrincipal.trim(),
+      if (zonaLocalidad.trim().isNotEmpty) zonaLocalidad.trim(),
       if (tipoEdificio.isNotEmpty) '($tipoEdificio)',
       if (otrosDetalles.trim().isNotEmpty) otrosDetalles.trim(),
       if (notasOperador.trim().isNotEmpty) 'Nota: ${notasOperador.trim()}',
@@ -62,10 +81,15 @@ class CitasState {
   CitasState copyWith({
     bool? isLoading,
     bool? isFetchingLocation,
+    bool? isResolvingAddress,
     bool? isCotizando,
     double? latitud,
     double? longitud,
+    double? latitudSolicitud,
+    double? longitudSolicitud,
     String? direccionPrincipal,
+    String? zonaLocalidad,
+    String? direccionSugeridaMapa,
     String? tipoEdificio,
     String? otrosDetalles,
     String? etiquetaUbicacion,
@@ -83,10 +107,16 @@ class CitasState {
     return CitasState(
       isLoading: isLoading ?? this.isLoading,
       isFetchingLocation: isFetchingLocation ?? this.isFetchingLocation,
+      isResolvingAddress: isResolvingAddress ?? this.isResolvingAddress,
       isCotizando: isCotizando ?? this.isCotizando,
       latitud: latitud ?? this.latitud,
       longitud: longitud ?? this.longitud,
+      latitudSolicitud: latitudSolicitud ?? this.latitudSolicitud,
+      longitudSolicitud: longitudSolicitud ?? this.longitudSolicitud,
       direccionPrincipal: direccionPrincipal ?? this.direccionPrincipal,
+      zonaLocalidad: zonaLocalidad ?? this.zonaLocalidad,
+      direccionSugeridaMapa:
+          direccionSugeridaMapa ?? this.direccionSugeridaMapa,
       tipoEdificio: tipoEdificio ?? this.tipoEdificio,
       otrosDetalles: otrosDetalles ?? this.otrosDetalles,
       etiquetaUbicacion: etiquetaUbicacion ?? this.etiquetaUbicacion,
@@ -106,16 +136,17 @@ class CitasState {
   }
 }
 
-/// Notifier que gestiona GPS, dirección, ciudad, cotización oficial y envío de citas.
+/// Notifier que gestiona GPS, geocodificación humana, dirección, cotización oficial y envío de citas.
 ///
 /// Contexto: App Cliente - Flujo completo de solicitud de Cita.
-/// Reglas UI/Negocio: Obtiene desglose oficial desde POST /Citas/cotizar y nunca envía precios.
+/// Reglas UI/Negocio: Obtiene desglose oficial desde POST /Citas/cotizar, nunca envía precios y preserva GPS antifraude.
 class CitasNotifier extends Notifier<CitasState> {
   @override
   CitasState build() => CitasState();
 
   void guardarDireccion({
     required String direccionPrincipal,
+    required String zonaLocalidad,
     required String tipoEdificio,
     required String otrosDetalles,
     required String etiquetaUbicacion,
@@ -123,6 +154,7 @@ class CitasNotifier extends Notifier<CitasState> {
   }) {
     state = state.copyWith(
       direccionPrincipal: direccionPrincipal,
+      zonaLocalidad: zonaLocalidad,
       tipoEdificio: tipoEdificio,
       otrosDetalles: otrosDetalles,
       etiquetaUbicacion: etiquetaUbicacion,
@@ -139,20 +171,76 @@ class CitasNotifier extends Notifier<CitasState> {
     state = state.copyWith(medioPagoSeleccionado: medio, clearError: true);
   }
 
-  Future<void> obtenerUbicacionActual() async {
+  /// Aplica una sugerencia seleccionada desde el buscador de direcciones/localidades.
+  void aplicarDireccionSugerida(DireccionSugerida sugerida) {
+    state = state.copyWith(
+      latitud: sugerida.latitud,
+      longitud: sugerida.longitud,
+      direccionPrincipal: sugerida.direccionPrincipal,
+      zonaLocalidad: sugerida.zonaLocalidad,
+      direccionSugeridaMapa: sugerida.descripcionCompleta,
+      isResolvingAddress: false,
+      clearError: true,
+    );
+  }
+
+  /// Actualiza el punto seleccionado en el mapa y resuelve la dirección/localidad más cercana.
+  Future<DireccionSugerida?> seleccionarPuntoEnMapa({
+    required double latitud,
+    required double longitud,
+  }) async {
+    state = state.copyWith(
+      latitud: latitud,
+      longitud: longitud,
+      isResolvingAddress: true,
+      clearError: true,
+    );
+
+    try {
+      final sugerida = await ref
+          .read(geocodingServiceProvider)
+          .obtenerDireccionCercana(latitud: latitud, longitud: longitud);
+
+      if (sugerida != null) {
+        state = state.copyWith(
+          isResolvingAddress: false,
+          zonaLocalidad: sugerida.zonaLocalidad,
+          direccionSugeridaMapa: sugerida.descripcionCompleta,
+        );
+        return sugerida;
+      }
+
+      state = state.copyWith(
+        isResolvingAddress: false,
+        direccionSugeridaMapa: 'Punto ubicado en el mapa',
+      );
+      return null;
+    } catch (_) {
+      state = state.copyWith(
+        isResolvingAddress: false,
+        direccionSugeridaMapa: 'Punto ubicado en el mapa',
+      );
+      return null;
+    }
+  }
+
+  /// Captura GPS real del teléfono (auditoría antifraude) y opcionalmente ubica y traduce el punto del servicio.
+  Future<DireccionSugerida?> obtenerUbicacionActual({
+    bool moverPinServicio = true,
+  }) async {
     state = state.copyWith(isFetchingLocation: true, clearError: true);
 
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
         state = state.copyWith(
           isFetchingLocation: false,
-          error: 'Activa el GPS de tu dispositivo para capturar tu ubicación.',
+          error: 'Activa el GPS de tu dispositivo para ubicar tu dirección.',
         );
-        return;
+        return null;
       }
 
-      LocationPermission permission = await Geolocator.checkPermission();
+      var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
         if (permission == LocationPermission.denied) {
@@ -160,7 +248,7 @@ class CitasNotifier extends Notifier<CitasState> {
             isFetchingLocation: false,
             error: 'Permiso de ubicación denegado.',
           );
-          return;
+          return null;
         }
       }
 
@@ -169,7 +257,7 @@ class CitasNotifier extends Notifier<CitasState> {
           isFetchingLocation: false,
           error: 'Permiso de ubicación bloqueado. Habilítalo desde los ajustes del dispositivo.',
         );
-        return;
+        return null;
       }
 
       final posicion = await Geolocator.getCurrentPosition(
@@ -180,14 +268,23 @@ class CitasNotifier extends Notifier<CitasState> {
 
       state = state.copyWith(
         isFetchingLocation: false,
-        latitud: posicion.latitude,
-        longitud: posicion.longitude,
+        latitudSolicitud: posicion.latitude,
+        longitudSolicitud: posicion.longitude,
       );
-    } catch (e) {
+
+      if (moverPinServicio || state.latitud == null || state.longitud == null) {
+        return await seleccionarPuntoEnMapa(
+          latitud: posicion.latitude,
+          longitud: posicion.longitude,
+        );
+      }
+      return null;
+    } catch (_) {
       state = state.copyWith(
         isFetchingLocation: false,
-        error: 'Error al obtener GPS: $e',
+        error: 'No pudimos detectar tu ubicación actual. Puedes buscar tu dirección o mover el mapa.',
       );
+      return null;
     }
   }
 
@@ -241,7 +338,7 @@ class CitasNotifier extends Notifier<CitasState> {
     }
     if (state.latitud == null || state.longitud == null) {
       state = state.copyWith(
-        error: 'Captura tu ubicación GPS en "Detalles de la dirección".',
+        error: 'Selecciona el punto en el mapa dentro de "Detalles de la dirección".',
       );
       return false;
     }
@@ -256,8 +353,8 @@ class CitasNotifier extends Notifier<CitasState> {
         direccionServicio: state.direccionCompleta,
         latitudServicio: state.latitud!,
         longitudServicio: state.longitud!,
-        latitudSolicitud: state.latitud!,
-        longitudSolicitud: state.longitud!,
+        latitudSolicitud: state.latitudSolicitud ?? state.latitud!,
+        longitudSolicitud: state.longitudSolicitud ?? state.longitud!,
         medioPagoId: state.medioPagoSeleccionado!.id,
         ciudadId: state.ciudadSeleccionada?.id,
         respuestasCampos: respuestasCampos,

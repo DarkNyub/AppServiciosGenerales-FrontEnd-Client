@@ -22,17 +22,33 @@ class HomeData {
 final homeDataProvider = FutureProvider.autoDispose<HomeData>((ref) async {
   final repository = ref.read(catalogosRepositoryProvider);
 
-  final (categoriasCrudas, actividadesCrudas, ciudades) = await (
-    repository.getCategorias(),
-    repository.getActividades(),
-    repository.getCiudades(),
-  ).wait;
+  Future<HomeData> cargar() async {
+    final (categoriasCrudas, actividadesCrudas, ciudades) = await (
+      repository.getCategorias(),
+      repository.getActividades(),
+      repository.getCiudades(),
+    ).wait;
 
-  return HomeData(
-    categorias: categoriasCrudas.where((c) => c.activo).toList(),
-    actividades: actividadesCrudas.where((a) => a.activo).toList(),
-    ciudades: ciudades,
-  );
+    return HomeData(
+      categorias: categoriasCrudas.where((c) => c.activo).toList(),
+      actividades: actividadesCrudas.where((a) => a.activo).toList(),
+      ciudades: ciudades,
+    );
+  }
+
+  try {
+    return await cargar();
+  } catch (_) {
+    // 1 reintento silencioso para absorber cold start de Azure / Neon
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    try {
+      return await cargar();
+    } catch (_) {
+      throw Exception(
+        'No pudimos cargar los servicios. Verifica tu conexión e intenta de nuevo.',
+      );
+    }
+  }
 });
 
 /// Proveedor reactivo de ciudades con cobertura activa.

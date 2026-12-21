@@ -1,15 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../data/citas_repository.dart';
-
-
 
 /// Argumentos estructurados para pasar el resumen de la solicitud a la pantalla de seguimiento.
 class BuscandoOperadorArgs {
@@ -30,10 +29,10 @@ class BuscandoOperadorArgs {
   });
 }
 
-/// Pantalla de seguimiento en vivo del ciclo de vida de una Cita, confirmación de llegada UTC y calificación.
+/// Pantalla de seguimiento en vivo del ciclo de vida de una Cita, pago anticipado, confirmación UTC y calificación.
 ///
 /// Contexto: App Cliente - Monitoreo tras solicitar un servicio o al abrirlo desde Actividad.
-/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id}, sincroniza ventana UTC con el servidor y delega calificación.
+/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id}, usa avisos superiores `AppFeedback` y delega calificación.
 class BuscandoOperadorScreen extends ConsumerStatefulWidget {
   final BuscandoOperadorArgs args;
 
@@ -125,18 +124,11 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
           .read(citasRepositoryProvider)
           .confirmarLlegada(id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(mensaje), backgroundColor: Colors.green[700]),
-      );
+      AppFeedback.exito(context, mensaje);
       await _consultarEstadoActual();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
       await _consultarEstadoActual();
     } finally {
       if (mounted) {
@@ -157,12 +149,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
       if (!mounted) return;
 
       if (checkout.yaPagado) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(checkout.mensaje),
-            backgroundColor: Colors.green[700],
-          ),
-        );
+        AppFeedback.exito(context, checkout.mensaje);
         await _consultarEstadoActual();
         return;
       }
@@ -181,22 +168,14 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
       if (!abierto && mounted) {
         await Clipboard.setData(ClipboardData(text: url));
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No se pudo abrir el navegador. Enlace de pago copiado al portapapeles.',
-            ),
-          ),
+        AppFeedback.info(
+          context,
+          'No se pudo abrir el navegador. Enlace de pago copiado al portapapeles.',
         );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) {
         setState(() => _abriendoPago = false);
@@ -208,7 +187,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     final id = widget.args.citaId;
     if (id == null) return;
 
-    int puntaje = 5;
+    var puntaje = 5;
     final comentarioCtrl = TextEditingController();
 
     final enviado = await showDialog<bool>(
@@ -278,18 +257,11 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
           .read(citasRepositoryProvider)
           .calificarCita(citaId: id, puntaje: puntaje, comentario: comentario);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(mensaje), backgroundColor: Colors.green[700]),
-      );
+      AppFeedback.exito(context, mensaje);
       await _consultarEstadoActual();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) {
         setState(() => _calificando = false);
@@ -325,18 +297,11 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     try {
       await ref.read(citasRepositoryProvider).cancelarCita(citaId: id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Servicio cancelado correctamente.')),
-      );
+      AppFeedback.exito(context, 'Servicio cancelado correctamente.');
       await _consultarEstadoActual();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) {
         setState(() => _cancelando = false);
@@ -429,7 +394,6 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
         _citaActual?.direccionServicio ?? widget.args.direccion;
     final pagoMostrar = _citaActual?.medioPagoNombre ?? widget.args.metodoPago;
 
-    // Si venció la ventana UTC en EnSitio, consulta al servidor para reflejar la cancelación automática
     final limiteUtc = _citaActual?.fechaLimiteConfirmacionUtc;
     if (estado == 'EnSitio' && limiteUtc != null) {
       final restante = limiteUtc.difference(DateTime.now().toUtc());
@@ -700,6 +664,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                         ),
                       ),
                     ],
+
                     // 3B. ESTADO DE PAGO ANTICIPADO / CHECKOUT MERCADOPAGO
                     if (widget.args.citaId != null &&
                         estado != 'Cancelada' &&

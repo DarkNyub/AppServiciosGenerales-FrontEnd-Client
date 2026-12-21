@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/widgets/app_feedback.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../auth/providers/auth_state.dart';
 import '../../citas/ui/actividad_citas_tab.dart';
 import '../data/catalogos_repository.dart';
 import '../providers/catalogos_provider.dart';
-import '../../auth/providers/auth_provider.dart';
-import '../../auth/providers/auth_state.dart';
 
-/// Pantalla principal con navegación entre Explorar servicios y Actividad en vivo.
+/// Pantalla principal con navegación entre Explorar servicios, Actividad en vivo y Mi cuenta.
 ///
 /// Contexto: App Cliente - Inicio de navegación y seguimiento de servicios.
 /// Reglas UI/Negocio: Renderiza imágenes desde ImagenUrl del catálogo y refleja ciudades y citas activas desde BD.
@@ -62,8 +63,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Error: $err', textAlign: TextAlign.center),
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          size: 48,
+                          color: Colors.grey,
+                        ),
                         const SizedBox(height: 12),
+                        Text(
+                          err.toString().replaceAll('Exception: ', ''),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                        const SizedBox(height: 16),
                         FilledButton(
                           onPressed: () => ref.invalidate(homeDataProvider),
                           child: const Text('Reintentar'),
@@ -296,11 +307,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPressed: () async {
                 await ref.read(authProvider.notifier).logout();
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Sesión cerrada correctamente.'),
-                  ),
-                );
+                AppFeedback.exito(context, 'Sesión cerrada correctamente.');
               },
               icon: const Icon(Icons.logout_rounded, color: Colors.red),
               label: const Text(

@@ -4,13 +4,14 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/storage/secure_storage_provider.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../data/citas_repository.dart';
 import 'buscando_operador_screen.dart';
 
 /// Vista de historial y servicios activos del cliente integrada en la pestaña Actividad.
 ///
 /// Contexto: App Cliente - Seguimiento y gestión de cancelación puntual o recurrente.
-/// Reglas UI/Negocio: Consulta GET /Citas/mis-citas solo con sesión activa y delega cancelaciones al Backend.
+/// Reglas UI/Negocio: Consulta GET /Citas/mis-citas solo con sesión activa, usa avisos superiores `AppFeedback` y delega cancelaciones al Backend.
 class ActividadCitasTab extends ConsumerStatefulWidget {
   const ActividadCitasTab({super.key});
 
@@ -107,24 +108,16 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
             cancelarSubsecuentes: opcion == 'subsecuentes',
           );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            cant == 1
-                ? 'Cita cancelada correctamente.'
-                : 'Se cancelaron $cant citas de la serie.',
-          ),
-        ),
+      AppFeedback.exito(
+        context,
+        cant == 1
+            ? 'Cita cancelada correctamente.'
+            : 'Se cancelaron $cant citas de la serie.',
       );
       await _cargarCitas();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
     }
   }
 

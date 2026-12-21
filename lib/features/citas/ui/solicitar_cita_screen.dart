@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/custom_back_button.dart';
 import '../../catalogos/data/catalogos_repository.dart';
 import '../../catalogos/providers/catalogos_provider.dart';
@@ -13,7 +14,7 @@ import 'buscando_operador_screen.dart';
 /// Pantalla de configuración, formulario dinámico (Ley 1581), recurrencia y cotización oficial de una Cita.
 ///
 /// Contexto: App Cliente - Confirmación previa al pago/emparejamiento.
-/// Reglas UI/Negocio: Cero hardcode; lee límites operativos de ParametrosSistema y logos de pago desde ImagenUrl.
+/// Reglas UI/Negocio: Cero hardcode; lee límites operativos de ParametrosSistema, logos de pago desde ImagenUrl y avisos superiores.
 class SolicitarCitaScreen extends ConsumerStatefulWidget {
   final Actividad actividad;
 
@@ -35,7 +36,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
   final Map<int, String> _valoresCampos = {};
   bool _aceptaLey1581 = false;
 
-  // --- ESTADO DE RECURRENCIA (GOBERNADO POR PARAMETROS DE BD) ---
+  // --- ESTADO DE RECURRENCIA (GOBERNADO POR PARÁMETROS DE BD) ---
   bool _esRecurrente = false;
   final List<DateTime> _fechasAdicionales = [];
 
@@ -126,13 +127,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     );
 
     if (!_esHorarioValido(combinada, parametros)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'El servicio debe programarse mínimo ${parametros.horasAnticipacionMinima} hora(s) después de ahora y hasta ${parametros.maximoDiasProgramacion} días.',
-          ),
-          backgroundColor: Colors.red,
-        ),
+      AppFeedback.error(
+        context,
+        'El servicio debe programarse mínimo ${parametros.horasAnticipacionMinima} hora(s) después de ahora y hasta ${parametros.maximoDiasProgramacion} días.',
       );
       return;
     }
@@ -195,12 +192,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
           );
 
     if (ultimoDiaPermitido.isBefore(primerDiaExtra)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'La fecha base está demasiado cerca del horizonte máximo de programación.',
-          ),
-        ),
+      AppFeedback.info(
+        context,
+        'La fecha base está demasiado cerca del horizonte máximo de programación.',
       );
       return;
     }
@@ -222,10 +216,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     );
 
     if (_fechasAdicionales.any((f) => f.isAtSameMomentAs(sesion))) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Esa fecha ya está agregada en tu serie recurrente.'),
-        ),
+      AppFeedback.info(
+        context,
+        'Esa fecha ya está agregada en tu serie recurrente.',
       );
       return;
     }
@@ -274,17 +267,15 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     final tieneSensibles = campos.any((c) => c.esDatoSensible);
 
     for (final campo in campos) {
-      String valor = (_valoresCampos[campo.id] ?? '').trim();
+      var valor = (_valoresCampos[campo.id] ?? '').trim();
       if (campo.tipoDato == 'BOOLEANO' && valor.isEmpty) {
         valor = 'false';
       }
 
       if (campo.requerido && valor.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Completa el campo obligatorio: ${campo.etiqueta}'),
-            backgroundColor: Colors.red,
-          ),
+        AppFeedback.error(
+          context,
+          'Completa el campo obligatorio: ${campo.etiqueta}',
         );
         return null;
       }
@@ -297,13 +288,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     }
 
     if (tieneSensibles && !_aceptaLey1581) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Debes aceptar la autorización de tratamiento de datos sensibles (Ley 1581).',
-          ),
-          backgroundColor: Colors.red,
-        ),
+      AppFeedback.error(
+        context,
+        'Debes aceptar la autorización de tratamiento de datos sensibles (Ley 1581).',
       );
       return null;
     }
@@ -337,9 +324,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
 
     ref.listen<CitasState>(citasProvider, (previous, next) {
       if (next.error != null && next.error != previous?.error) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(next.error!), backgroundColor: Colors.red),
-        );
+        AppFeedback.error(context, next.error!);
       }
     });
 
@@ -367,7 +352,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 0. CIUDAD DE COBERTURA (Autoselección Bogotá D.C. en MVP; dropdown automático si hay >1)
+              // 0. CIUDAD DE COBERTURA
               ciudadesAsync.when(
                 loading: () => const Padding(
                   padding: EdgeInsets.only(bottom: 12),
@@ -529,19 +514,28 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                             const SizedBox(height: 4),
                             Text(
                               citasState.tieneDireccion
-                                  ? '${citasState.tipoEdificio} • ${citasState.otrosDetalles}'
-                                  : 'Toca aquí para ingresar calle, apto y GPS',
+                                  ? [
+                                      if (citasState.zonaLocalidad.isNotEmpty)
+                                        citasState.zonaLocalidad,
+                                      if (citasState.tipoEdificio.isNotEmpty)
+                                        citasState.tipoEdificio,
+                                      if (citasState.otrosDetalles.isNotEmpty)
+                                        citasState.otrosDetalles,
+                                    ].join(' • ')
+                                  : 'Toca aquí para elegir en el mapa, calle y apto',
                               style: TextStyle(
                                 fontSize: 14,
                                 color: Colors.grey[600],
                               ),
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                             if (citasState.latitud != null) ...[
                               const SizedBox(height: 4),
                               Text(
-                                'GPS verificado (${citasState.etiquetaUbicacion})',
+                                citasState.etiquetaUbicacion.isNotEmpty
+                                    ? 'Ubicación confirmada en mapa (${citasState.etiquetaUbicacion})'
+                                    : 'Ubicación confirmada en mapa',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Colors.green[700],
@@ -810,7 +804,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               ),
               const Divider(height: 24),
 
-              // 4. MÉTODO DE PAGO (Dinámico desde BD con ImagenUrl; cero switches de íconos)
+              // 4. MÉTODO DE PAGO (Dinámico desde BD con ImagenUrl)
               const Row(
                 children: [
                   Icon(Icons.account_balance_wallet_outlined, size: 22),
@@ -913,7 +907,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
               ),
               const SizedBox(height: 20),
 
-              // 6. COTIZACIÓN OFICIAL EN TIEMPO REAL DESDE EL BACKEND (.NET 10)
+              // 6. COTIZACIÓN OFICIAL EN TIEMPO REAL DESDE EL BACKEND
               _buildBloqueCotizacion(citasState, totalSesiones),
               const SizedBox(height: 24),
             ],
@@ -947,13 +941,9 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                       : () async {
                           final fechaElegida = _fechaProgramada!;
                           if (!_esHorarioValido(fechaElegida, parametros)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Ajusta la hora: debe tener mínimo ${parametros.horasAnticipacionMinima} hora(s) de anticipación.',
-                                ),
-                                backgroundColor: Colors.red,
-                              ),
+                            AppFeedback.error(
+                              context,
+                              'Ajusta la hora: debe tener mínimo ${parametros.horasAnticipacionMinima} hora(s) de anticipación.',
                             );
                             return;
                           }
