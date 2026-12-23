@@ -8,9 +8,9 @@ import '../../catalogos/data/catalogos_repository.dart';
 import '../providers/auth_provider.dart';
 import '../providers/auth_state.dart';
 
-/// Pantalla de inicio de sesión de cliente con soporte de continuidad hacia una actividad pendiente.
+/// Pantalla de inicio de sesión de ServiYa con identidad de marca y continuidad hacia una actividad pendiente.
 ///
-/// Contexto: App Cliente - Autenticación desde Mi cuenta, Actividad o flujo de solicitud de servicio.
+/// Contexto: App Cliente (ServiYa) - Autenticación desde Mi cuenta, Actividad o flujo de solicitud de servicio.
 /// Reglas UI/Negocio: Si existe `actividadPendiente`, la conserva al cambiar a `/register` y redirige a `/solicitar-cita` al autenticar.
 class LoginScreen extends ConsumerStatefulWidget {
   final Actividad? actividadPendiente;
@@ -83,22 +83,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(
-                    Icons.cleaning_services_rounded,
-                    size: 72,
-                    color: Colors.blue,
+                  Center(
+                    child: Container(
+                      width: 96,
+                      height: 96,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.06),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Image.asset(
+                        'assets/images/logo_serviya.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'ServiYa',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF1565C0),
+                    ),
                   ),
                   const SizedBox(height: 24),
                   if (widget.actividadPendiente != null) ...[
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.blue.withValues(alpha: 0.08),
+                        color: const Color(0xFF1565C0).withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.info_outline, color: Colors.blue),
+                          const Icon(
+                            Icons.info_outline,
+                            color: Color(0xFF1565C0),
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
