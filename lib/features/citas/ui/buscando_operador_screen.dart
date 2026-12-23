@@ -32,7 +32,7 @@ class BuscandoOperadorArgs {
 /// Pantalla de seguimiento en vivo del ciclo de vida de una Cita, pago anticipado, confirmación UTC y calificación.
 ///
 /// Contexto: App Cliente - Monitoreo tras solicitar un servicio o al abrirlo desde Actividad.
-/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id}, usa avisos superiores `AppFeedback` y delega calificación.
+/// Reglas UI/Negocio: Consulta estado oficial en GET /Citas/{id}, usa avisos superiores `AppFeedback` y aísla el ciclo de vida del diálogo de calificación.
 class BuscandoOperadorScreen extends ConsumerStatefulWidget {
   final BuscandoOperadorArgs args;
 
@@ -187,75 +187,22 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     final id = widget.args.citaId;
     if (id == null) return;
 
-    var puntaje = 5;
-    final comentarioCtrl = TextEditingController();
-
-    final enviado = await showDialog<bool>(
+    final resultado = await showDialog<({int puntaje, String comentario})>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Calificar el servicio'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('¿Cómo calificas la atención del prestador?'),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(5, (i) {
-                  final estrella = i + 1;
-                  return IconButton(
-                    icon: Icon(
-                      estrella <= puntaje
-                          ? Icons.star_rounded
-                          : Icons.star_border_rounded,
-                      color: Colors.amber,
-                      size: 32,
-                    ),
-                    onPressed: () => setModalState(() => puntaje = estrella),
-                  );
-                }),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: comentarioCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  hintText: 'Cuéntanos tu experiencia (opcional)...',
-                  filled: true,
-                  fillColor: Colors.grey[100],
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Ahora no'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Enviar calificación'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _CalificarServicioDialog(),
     );
 
-    final comentario = comentarioCtrl.text.trim();
-    comentarioCtrl.dispose();
-
-    if (enviado != true || !mounted) return;
+    if (resultado == null || !mounted) return;
 
     setState(() => _calificando = true);
     try {
       final mensaje = await ref
           .read(citasRepositoryProvider)
-          .calificarCita(citaId: id, puntaje: puntaje, comentario: comentario);
+          .calificarCita(
+            citaId: id,
+            puntaje: resultado.puntaje,
+            comentario: resultado.comentario,
+          );
       if (!mounted) return;
       AppFeedback.exito(context, mensaje);
       await _consultarEstadoActual();
@@ -1025,6 +972,96 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Diálogo encapsulado para calificar el servicio con ciclo de vida propio del TextEditingController (SRP).
+class _CalificarServicioDialog extends StatefulWidget {
+  const _CalificarServicioDialog();
+
+  @override
+  State<_CalificarServicioDialog> createState() =>
+      _CalificarServicioDialogState();
+}
+
+class _CalificarServicioDialogState extends State<_CalificarServicioDialog> {
+  int _puntaje = 5;
+  late final TextEditingController _comentarioCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _comentarioCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _comentarioCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Calificar el servicio'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('¿Cómo calificas la atención del prestador?'),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(5, (i) {
+                final estrella = i + 1;
+                return IconButton(
+                  icon: Icon(
+                    estrella <= _puntaje
+                        ? Icons.star_rounded
+                        : Icons.star_border_rounded,
+                    color: Colors.amber,
+                    size: 32,
+                  ),
+                  onPressed: () => setState(() => _puntaje = estrella),
+                );
+              }),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _comentarioCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                hintText: 'Cuéntanos tu experiencia (opcional)...',
+                filled: true,
+                fillColor: Colors.grey[100],
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Ahora no'),
+        ),
+        FilledButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.of(
+              context,
+            ).pop((puntaje: _puntaje, comentario: _comentarioCtrl.text.trim()));
+          },
+          child: const Text('Enviar calificación'),
         ),
       ],
     );
