@@ -77,7 +77,7 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
         title: const Text('Cancelar servicio'),
         content: Text(
           esRecurrente
-              ? 'Esta cita hace parte de una serie recurrente. ¿Qué deseas cancelar?'
+              ? 'Este servicio hace parte de una serie recurrente. ¿Qué deseas cancelar?'
               : '¿Confirmas la cancelación de este servicio?',
         ),
         actions: [
@@ -87,12 +87,12 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
           ),
           FilledButton.tonal(
             onPressed: () => Navigator.of(ctx).pop('puntual'),
-            child: Text(esRecurrente ? 'Solo esta cita' : 'Sí, cancelar'),
+            child: Text(esRecurrente ? 'Solo este servicio' : 'Sí, cancelar'),
           ),
           if (esRecurrente)
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop('subsecuentes'),
-              child: const Text('Esta y siguientes'),
+              child: const Text('Este y siguientes'),
             ),
         ],
       ),
@@ -111,8 +111,8 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
       AppFeedback.exito(
         context,
         cant == 1
-            ? 'Cita cancelada correctamente.'
-            : 'Se cancelaron $cant citas de la serie.',
+            ? 'Servicio cancelado correctamente.'
+            : 'Se cancelaron $cant servicios de la serie.',
       );
       await _cargarCitas();
     } catch (e) {
@@ -148,6 +148,27 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
         return Colors.red;
       default:
         return Colors.grey;
+    }
+  }
+
+  String _etiquetaEstado(String estado) {
+    switch (estado) {
+      case 'Pendiente':
+        return 'Buscando prestador';
+      case 'Asignada':
+        return 'Asignado';
+      case 'EnCamino':
+        return 'En camino';
+      case 'EnSitio':
+        return 'En el sitio';
+      case 'EnCurso':
+        return 'En curso';
+      case 'Finalizada':
+        return 'Finalizado';
+      case 'Cancelada':
+        return 'Cancelado';
+      default:
+        return estado;
     }
   }
 
@@ -196,7 +217,10 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: _cargarCitas,
+                onPressed: () {
+                  AppFeedback.cerrarActual();
+                  _cargarCitas();
+                },
                 child: const Text('Reintentar'),
               ),
             ],
@@ -293,7 +317,7 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
                                       borderRadius: BorderRadius.circular(16),
                                     ),
                                     child: Text(
-                                      cita.estado,
+                                      _etiquetaEstado(cita.estado),
                                       style: TextStyle(
                                         color: color,
                                         fontWeight: FontWeight.bold,
@@ -304,7 +328,7 @@ class _ActividadCitasTabState extends ConsumerState<ActividadCitasTab> {
                                   if (cita.indiceRecurrencia != null) ...[
                                     const SizedBox(width: 8),
                                     Text(
-                                      'Sesión #${cita.indiceRecurrencia}',
+                                      'Recurrente',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: Colors.blue[800],

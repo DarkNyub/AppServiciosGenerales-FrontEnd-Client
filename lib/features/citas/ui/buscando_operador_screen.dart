@@ -277,7 +277,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     switch (estado) {
       case 'Asignada':
         return (
-          etiqueta: 'Operador asignado',
+          etiqueta: 'Prestador asignado',
           descripcion:
               'Un prestador aceptó tu solicitud y se prepara para asistirte.',
           color: Colors.blue,
@@ -285,14 +285,14 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
         );
       case 'EnCamino':
         return (
-          etiqueta: 'Operador en camino',
+          etiqueta: 'Prestador en camino',
           descripcion: 'Tu prestador ya salió hacia la dirección del servicio.',
           color: Colors.deepOrange,
           icono: Icons.directions_run_rounded,
         );
       case 'EnSitio':
         return (
-          etiqueta: 'Operador en el sitio',
+          etiqueta: 'Prestador en el sitio',
           descripcion: 'Tu prestador reportó su llegada. Confirma antes de que venza el tiempo para iniciar el servicio.',
           color: Colors.amber.shade800,
           icono: Icons.where_to_vote_rounded,
@@ -320,7 +320,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
         );
       default:
         return (
-          etiqueta: 'Buscando operador',
+          etiqueta: 'Buscando prestador',
           descripcion: 'Notificando a los prestadores disponibles en tu zona. Te avisaremos en cuanto uno acepte.',
           color: Colors.deepOrange,
           icono: Icons.person_pin_circle,
@@ -358,41 +358,32 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
         backgroundColor: Colors.white,
         elevation: 0,
         automaticallyImplyLeading: false,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: visual.color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                visual.etiqueta,
-                style: TextStyle(
-                  color: visual.color,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+        title: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: visual.color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            visual.etiqueta,
+            style: TextStyle(
+              color: visual.color,
+              fontSize: 13.5,
+              fontWeight: FontWeight.bold,
             ),
-            const Spacer(),
-            if (widget.args.citaId != null)
-              Text(
-                'Cita #${widget.args.citaId}',
-                style: TextStyle(
-                  color: Colors.grey[700],
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-          ],
+          ),
         ),
         actions: [
           if (widget.args.citaId != null)
             IconButton(
               tooltip: 'Actualizar estado',
               icon: const Icon(Icons.refresh_rounded),
-              onPressed: _consultando ? null : _consultarEstadoActual,
+              onPressed: _consultando
+                  ? null
+                  : () {
+                      AppFeedback.cerrarActual();
+                      _consultarEstadoActual();
+                    },
             ),
         ],
       ),

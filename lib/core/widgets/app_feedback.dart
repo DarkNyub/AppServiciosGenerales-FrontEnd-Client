@@ -13,6 +13,7 @@ enum TipoFeedback { exito, error, info }
 class AppFeedback {
   static OverlayEntry? _entradaActiva;
   static Timer? _timerCierre;
+  static final Set<OverlayEntry> _entradasActivas = <OverlayEntry>{};
 
   static void error(
     BuildContext context,
@@ -73,31 +74,54 @@ class AppFeedback {
 
     cerrarActual();
 
-    final entrada = OverlayEntry(
+    late final OverlayEntry entrada;
+    entrada = OverlayEntry(
       builder: (_) => _TopToastOverlay(
         mensaje: mensaje,
         tipo: tipo,
         accionLabel: accionLabel,
         onAccion: () {
-          cerrarActual();
+          _removerEntrada(entrada);
           onAccion?.call();
         },
-        onDismiss: cerrarActual,
+        onDismiss: () => _removerEntrada(entrada),
       ),
     );
 
     _entradaActiva = entrada;
+    _entradasActivas.add(entrada);
     overlay.insert(entrada);
-    _timerCierre = Timer(duracion, cerrarActual);
+    _timerCierre = Timer(duracion, () => _removerEntrada(entrada));
   }
 
   static void cerrarActual() {
     _timerCierre?.cancel();
     _timerCierre = null;
-    final entrada = _entradaActiva;
     _entradaActiva = null;
-    if (entrada != null && entrada.mounted) {
+
+    final pendientes = _entradasActivas.toList();
+    _entradasActivas.clear();
+    for (final entrada in pendientes) {
+      _eliminarSeguro(entrada);
+    }
+  }
+
+  static void _removerEntrada(OverlayEntry entrada) {
+    if (_entradaActiva == entrada) {
+      _timerCierre?.cancel();
+      _timerCierre = null;
+      _entradaActiva = null;
+    }
+    if (_entradasActivas.remove(entrada)) {
+      _eliminarSeguro(entrada);
+    }
+  }
+
+  static void _eliminarSeguro(OverlayEntry entrada) {
+    try {
       entrada.remove();
+    } catch (_) {
+      // Si el Overlay padre ya se desmontó o la entrada ya fue retirada, se ignora.
     }
   }
 }

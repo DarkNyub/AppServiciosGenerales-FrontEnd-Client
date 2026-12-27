@@ -76,7 +76,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         const SizedBox(height: 16),
                         FilledButton(
-                          onPressed: () => ref.invalidate(homeDataProvider),
+                          onPressed: () {
+                            AppFeedback.cerrarActual();
+                            ref.invalidate(homeDataProvider);
+                          },
                           child: const Text('Reintentar'),
                         ),
                       ],

@@ -323,6 +323,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
     }
 
     ref.listen<CitasState>(citasProvider, (previous, next) {
+      if (ModalRoute.of(context)?.isCurrent != true) return;
       if (next.error != null && next.error != previous?.error) {
         AppFeedback.error(context, next.error!);
       }
@@ -585,7 +586,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                             Text(
                               citasState.notasOperador.isNotEmpty
                                   ? citasState.notasOperador
-                                  : 'Agregar notas para el operador',
+                                  : 'Agregar notas para el prestador',
                               style: TextStyle(
                                 fontSize: 13,
                                 color: Colors.grey[600],
@@ -626,8 +627,10 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                         ),
                       ),
                       TextButton(
-                        onPressed: () =>
-                            ref.invalidate(parametrosPublicosProvider),
+                        onPressed: () {
+                          AppFeedback.cerrarActual();
+                          ref.invalidate(parametrosPublicosProvider);
+                        },
                         child: const Text('Reintentar'),
                       ),
                     ],
@@ -690,7 +693,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                         ),
                       ),
                       subtitle: Text(
-                        'Hasta ${params.maximoDiasRecurrencia} días • cada sesión se paga y gestiona cita por cita',
+                        'Hasta ${params.maximoDiasRecurrencia} días • cada sesión se paga y gestiona de forma independiente',
                         style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                       ),
                       value: _esRecurrente,
@@ -893,7 +896,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                           ),
                         if (totalSesiones > 1)
                           Text(
-                            '$totalSesiones sesiones programadas (pago cita por cita)',
+                            '$totalSesiones sesiones programadas (pago independiente por sesión)',
                             style: TextStyle(
                               fontSize: 13,
                               color: Colors.blue[800],
@@ -1149,10 +1152,13 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
             TextButton.icon(
               onPressed: _fechaProgramada == null
                   ? null
-                  : () => _dispararCotizacion(
-                      citasState.ciudadSeleccionada?.id,
-                      _fechaProgramada!,
-                    ),
+                  : () {
+                      AppFeedback.cerrarActual();
+                      _dispararCotizacion(
+                        citasState.ciudadSeleccionada?.id,
+                        _fechaProgramada!,
+                      );
+                    },
               icon: const Icon(Icons.refresh, size: 18),
               label: const Text('Reintentar cotización'),
             ),
@@ -1193,7 +1199,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
         if (totalSesiones > 1) ...[
           const SizedBox(height: 6),
           Text(
-            'Cada una de las $totalSesiones sesiones se cobra de forma independiente (cita por cita).',
+            'Cada una de las $totalSesiones sesiones se cobra de forma independiente.',
             style: TextStyle(fontSize: 12, color: Colors.grey[600]),
           ),
         ],

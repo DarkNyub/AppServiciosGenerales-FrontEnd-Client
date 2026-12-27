@@ -104,12 +104,14 @@ class RespuestaCita {
   });
 
   factory RespuestaCita.fromJson(Map<String, dynamic> json) {
-    final rawIds = (json['citasCreadasIds'] ?? json['CitasCreadasIds']) as List?;
+    final rawIds =
+        (json['citasCreadasIds'] ?? json['CitasCreadasIds']) as List?;
     final ids = rawIds == null
         ? const <int>[]
         : rawIds.map((e) => (e as num).toInt()).toList();
     return RespuestaCita(
-      mensaje: json['mensaje'] ?? json['Mensaje'] ?? 'Cita creada con éxito',
+      mensaje:
+          json['mensaje'] ?? json['Mensaje'] ?? 'Servicio solicitado con éxito',
       citaId: json['citaId'] ?? json['CitaId'],
       totalPagar: json['totalPagar'] ?? json['TotalPagar'],
       desgloseJson: json['desgloseJson'] ?? json['DesgloseJson'],
@@ -117,7 +119,8 @@ class RespuestaCita {
           json['grupoRecurrenciaId'] ?? json['GrupoRecurrenciaId'],
       citasCreadasIds: ids,
       cantidadCitas:
-          ((json['cantidadCitas'] ?? json['CantidadCitas'] ?? 1) as num).toInt(),
+          ((json['cantidadCitas'] ?? json['CantidadCitas'] ?? 1) as num)
+              .toInt(),
     );
   }
 }
@@ -227,8 +230,7 @@ class CitaCliente {
       indiceRecurrencia:
           ((json['indiceRecurrencia'] ?? json['IndiceRecurrencia']) as num?)
               ?.toInt(),
-      operadorId:
-          ((json['operadorId'] ?? json['OperadorId']) as num?)?.toInt(),
+      operadorId: ((json['operadorId'] ?? json['OperadorId']) as num?)?.toInt(),
       operadorNombre: (json['operadorNombre'] ?? json['OperadorNombre'])
           ?.toString(),
       operadorTelefono: (json['operadorTelefono'] ?? json['OperadorTelefono'])
@@ -381,7 +383,9 @@ class CitasRepository {
           'medioPagoId': medioPagoId,
           'ciudadId': ciudadId,
           if (respuestasCampos != null && respuestasCampos.isNotEmpty)
-            'respuestasCampos': respuestasCampos.map((r) => r.toJson()).toList(),
+            'respuestasCampos': respuestasCampos
+                .map((r) => r.toJson())
+                .toList(),
           'aceptaTratamientoDatosSensibles': aceptaTratamientoDatosSensibles,
           if (fechasAdicionales != null && fechasAdicionales.isNotEmpty)
             'fechasAdicionales': fechasAdicionales
@@ -415,7 +419,7 @@ class CitasRepository {
       return CitaCliente.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw Exception(
-        _extraerError(e, 'No se pudo consultar el estado de la cita'),
+        _extraerError(e, 'No se pudo consultar el estado del servicio'),
       );
     }
   }
@@ -473,7 +477,7 @@ class CitasRepository {
               as num)
           .toInt();
     } on DioException catch (e) {
-      throw Exception(_extraerError(e, 'No se pudo cancelar la cita'));
+      throw Exception(_extraerError(e, 'No se pudo cancelar el servicio'));
     }
   }
 
@@ -483,18 +487,21 @@ class CitasRepository {
       final response = await _dio.post('/Pagos/citas/$citaId/checkout');
       return RespuestaCheckout.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
-      throw Exception(
-        _extraerError(e, 'No se pudo generar el enlace de pago'),
-      );
+      throw Exception(_extraerError(e, 'No se pudo generar el enlace de pago'));
     }
   }
 
   String _extraerError(DioException e, String fallback) {
     if (e.response?.data is Map) {
-      return (e.response?.data['mensaje'] ??
-              e.response?.data['Mensaje'] ??
-              fallback)
-          .toString();
+      final data = e.response!.data as Map;
+      final msg =
+          data['mensaje'] ??
+          data['Mensaje'] ??
+          data['message'] ??
+          data['Message'];
+      if (msg != null && msg.toString().trim().isNotEmpty) {
+        return msg.toString();
+      }
     }
     return fallback;
   }
