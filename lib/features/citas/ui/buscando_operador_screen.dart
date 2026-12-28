@@ -44,7 +44,7 @@ class BuscandoOperadorScreen extends ConsumerStatefulWidget {
 }
 
 class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _radarCtrl;
   Timer? _pollingTimer;
   Timer? _tickTimer;
@@ -55,10 +55,13 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
   bool _calificando = false;
   bool _reconciliacionDisparada = false;
   bool _abriendoPago = false;
+  bool _esperandoRetornoPago = false;
+  bool _verificandoPago = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _radarCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
@@ -81,10 +84,21 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollingTimer?.cancel();
     _tickTimer?.cancel();
     _radarCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _esperandoRetornoPago &&
+        mounted) {
+      _esperandoRetornoPago = false;
+      _verificarPagoEnServidor(silencioso: true);
+    }
   }
 
   Future<void> _consultarEstadoActual() async {
@@ -165,7 +179,9 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
         mode: LaunchMode.externalApplication,
       );
 
-      if (!abierto && mounted) {
+      if (abierto) {
+        _esperandoRetornoPago = true;
+      } else if (mounted) {
         await Clipboard.setData(ClipboardData(text: url));
         if (!mounted) return;
         AppFeedback.info(
@@ -179,6 +195,45 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
     } finally {
       if (mounted) {
         setState(() => _abriendoPago = false);
+      }
+    }
+  }
+
+  Future<void> _verificarPagoEnServidor({bool silencioso = false}) async {
+    final id = widget.args.citaId;
+    if (id == null || _verificandoPago || !mounted) return;
+
+    setState(() => _verificandoPago = true);
+    try {
+      final estadoPago = await ref
+          .read(citasRepositoryProvider)
+          .verificarPagoCita(id);
+      if (!mounted) return;
+
+      await _consultarEstadoActual();
+      if (!mounted) return;
+
+      if (estadoPago.pagoConfirmado) {
+        AppFeedback.exito(
+          context,
+          '¡Pago confirmado! Tu servicio quedó cubierto al 100 %.',
+        );
+      } else if (!silencioso) {
+        final rechazado =
+            (estadoPago.estadoPago ?? '').toLowerCase() == 'rechazado';
+        AppFeedback.info(
+          context,
+          rechazado
+              ? 'El pago fue rechazado por la pasarela. Puedes intentarlo nuevamente.'
+              : 'Tu pago aún aparece en verificación. Si acabas de pagar, intenta de nuevo en unos segundos.',
+        );
+      }
+    } catch (e) {
+      if (!mounted || silencioso) return;
+      AppFeedback.error(context, e.toString().replaceAll('Exception: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() => _verificandoPago = false);
       }
     }
   }
@@ -672,7 +727,7 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                               ),
                               const SizedBox(height: 12),
                               FilledButton.icon(
-                                onPressed: _abriendoPago
+                                onPressed: (_abriendoPago || _verificandoPago)
                                     ? null
                                     : _iniciarPagoMercadoPago,
                                 icon: _abriendoPago
@@ -689,6 +744,36 @@ class _BuscandoOperadorScreenState extends ConsumerState<BuscandoOperadorScreen>
                                 style: FilledButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: (_verificandoPago || _abriendoPago)
+                                    ? null
+                                    : () => _verificarPagoEnServidor(
+                                        silencioso: false,
+                                      ),
+                                icon: _verificandoPago
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.sync_rounded, size: 18),
+                                label: Text(
+                                  _verificandoPago
+                                      ? 'Verificando pago...'
+                                      : 'Ya pagué, verificar estado',
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 11,
                                   ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(14),

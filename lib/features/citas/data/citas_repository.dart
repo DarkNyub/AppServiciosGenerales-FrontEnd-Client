@@ -491,6 +491,18 @@ class CitasRepository {
     }
   }
 
+  /// POST /api/Pagos/citas/{citaId}/verificar (reconcilia contra API MercadoPago al volver del navegador).
+  Future<EstadoPagoCita> verificarPagoCita(int citaId) async {
+    try {
+      final response = await _dio.post('/Pagos/citas/$citaId/verificar');
+      return EstadoPagoCita.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw Exception(
+        _extraerError(e, 'No se pudo verificar el estado de tu pago'),
+      );
+    }
+  }
+
   String _extraerError(DioException e, String fallback) {
     if (e.response?.data is Map) {
       final data = e.response!.data as Map;
@@ -504,5 +516,52 @@ class CitasRepository {
       }
     }
     return fallback;
+  }
+}
+
+/// Estado financiero oficial devuelto por POST /api/Pagos/citas/{citaId}/verificar.
+///
+/// Contexto: App Cliente - Reconciliación servidor-a-servidor al regresar desde Checkout Pro.
+/// Reglas UI/Negocio: El estado confirmado y montos provienen exclusivamente del Backend (.NET 10).
+class EstadoPagoCita {
+  final int citaId;
+  final bool pagoConfirmado;
+  final DateTime? fechaPagoConfirmadoUtc;
+  final int montoServicio;
+  final int? pagoId;
+  final String? proveedor;
+  final String? estadoPago;
+  final int montoReembolsado;
+
+  const EstadoPagoCita({
+    required this.citaId,
+    required this.pagoConfirmado,
+    this.fechaPagoConfirmadoUtc,
+    required this.montoServicio,
+    this.pagoId,
+    this.proveedor,
+    this.estadoPago,
+    this.montoReembolsado = 0,
+  });
+
+  factory EstadoPagoCita.fromJson(Map<String, dynamic> json) {
+    final fechaRaw =
+        json['fechaPagoConfirmadoUtc'] ?? json['FechaPagoConfirmadoUtc'];
+    return EstadoPagoCita(
+      citaId: ((json['citaId'] ?? json['CitaId'] ?? 0) as num).toInt(),
+      pagoConfirmado: json['pagoConfirmado'] ?? json['PagoConfirmado'] ?? false,
+      fechaPagoConfirmadoUtc: fechaRaw != null
+          ? DateTime.tryParse(fechaRaw.toString())
+          : null,
+      montoServicio:
+          ((json['montoServicio'] ?? json['MontoServicio'] ?? 0) as num)
+              .toInt(),
+      pagoId: ((json['pagoId'] ?? json['PagoId']) as num?)?.toInt(),
+      proveedor: (json['proveedor'] ?? json['Proveedor'])?.toString(),
+      estadoPago: (json['estadoPago'] ?? json['EstadoPago'])?.toString(),
+      montoReembolsado:
+          ((json['montoReembolsado'] ?? json['MontoReembolsado'] ?? 0) as num)
+              .toInt(),
+    );
   }
 }

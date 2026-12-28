@@ -838,16 +838,28 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                     );
                   }
 
-                  if (citasState.medioPagoSeleccionado == null) {
+                  final pasarelasEnLinea = medios
+                      .where((m) => m.esPorApi)
+                      .toList();
+                  final opcionesVisibles = pasarelasEnLinea.isNotEmpty
+                      ? pasarelasEnLinea
+                      : medios;
+
+                  final seleccionValida = opcionesVisibles.any(
+                    (m) => m.id == citasState.medioPagoSeleccionado?.id,
+                  );
+
+                  if (!seleccionValida) {
                     Future.microtask(() {
+                      if (!mounted) return;
                       ref
                           .read(citasProvider.notifier)
-                          .seleccionarMetodoPago(medios.first);
+                          .seleccionarMetodoPago(opcionesVisibles.first);
                     });
                   }
 
                   return Column(
-                    children: medios.map((medio) {
+                    children: opcionesVisibles.map((medio) {
                       final seleccionado =
                           citasState.medioPagoSeleccionado?.id == medio.id;
                       return Padding(
@@ -855,7 +867,7 @@ class _SolicitarCitaScreenState extends ConsumerState<SolicitarCitaScreen> {
                         child: _buildMetodoPagoTile(
                           titulo: medio.nombre,
                           subtitulo: medio.esPorApi
-                              ? 'Pago en línea (${medio.monedaPorDefecto})'
+                              ? 'Pago seguro en línea (${medio.monedaPorDefecto})'
                               : '${medio.tipoIntegracion} (${medio.monedaPorDefecto})',
                           imagenUrl: medio.imagenUrl,
                           seleccionado: seleccionado,
